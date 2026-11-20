@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Pomelo",
+    "slug": "pomelo",
+    "version": "0.1.0",
+    "scheme": "pomelo",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "lab.seedworks.pomelo",
+      "versionCode": 1,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.READ_CONTACTS",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.VIBRATE"
+      ]
+    },
+    "plugins": ["expo-router", "expo-sqlite"],
+    "updates": { "enabled": false },
+    "experiments": { "typedRoutes": true }
+  }
+}

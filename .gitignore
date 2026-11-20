@@ -1,0 +1,17 @@
+node_modules/
+.expo/
+dist/
+dist-android/
+build/
+coverage/
+android/
+ios/
+*.log
+.env
+.env.*
+!.env.example
+expo-env.d.ts
+*.db
+*.db-*
+*.jks
+*.keystore
