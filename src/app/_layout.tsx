@@ -4,8 +4,13 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { PaperProvider } from 'react-native-paper';
 import { useSystemTheme } from '../theme';
+import { PreferencesProvider } from '../theme/preferences';
 
 export default function RootLayout() {
+  return <PreferencesProvider><AppLayout /></PreferencesProvider>;
+}
+
+function AppLayout() {
   const theme = useSystemTheme();
   useEffect(() => { void SplashScreen.hideAsync(); }, []);
 
@@ -17,8 +22,9 @@ export default function RootLayout() {
         headerStyle: { backgroundColor: theme.colors.surface },
         headerTintColor: theme.colors.onSurface,
       }}>
-        <Stack.Screen name="index" options={{ title: 'Pomelo' }} />
+        <Stack.Screen name="index" options={{ title: 'Pomelo', headerShown: false }} />
         <Stack.Screen name="note" options={{ title: 'Note', gestureEnabled: false }} />
+        <Stack.Screen name="settings" options={{ title: 'Settings' }} />
       </Stack>
     </PaperProvider>
   );

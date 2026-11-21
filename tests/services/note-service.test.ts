@@ -1,4 +1,4 @@
-import { escapeSearchQuery, validateNote } from '../../src/services/note-service';
+import { escapeSearchQuery, noteBody, validateNote } from '../../src/services/note-service';
 
 describe('note validation', () => {
   it('rejects empty and whitespace-only notes', () => {
@@ -15,6 +15,15 @@ describe('note validation', () => {
     expect(validateNote({ title: 'a'.repeat(201), body: '' })).not.toBeNull();
     expect(validateNote({ title: '', body: 'b'.repeat(100_001) })).not.toBeNull();
   });
+});
+
+it('validates bounded checklists and derives searchable, inert previews', () => {
+  const items = [{ id: 'one', text: '<script>inert</script>', done: false }];
+  expect(validateNote({ title: '', body: '', kind: 'checklist', items })).toBeNull();
+  expect(noteBody({ title: '', body: '', kind: 'checklist', items })).toBe('☐ <script>inert</script>');
+  expect(validateNote({ title: '', body: '', kind: 'checklist', items: [] })).not.toBeNull();
+  expect(validateNote({ title: 'List', body: '', kind: 'checklist', items: [...items, ...items] })).not.toBeNull();
+  expect(validateNote({ title: 'List', body: '', kind: 'checklist', items: [{ id: 'one', text: 'a'.repeat(1001), done: true }] })).not.toBeNull();
 });
 
 describe('literal search patterns', () => {

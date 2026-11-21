@@ -20,4 +20,19 @@ export const MIGRATIONS = [
         WHERE deleted_at IS NULL;
     `,
   },
+  {
+    id: 2,
+    description: 'Checklist content, local appearance, manual ordering and preferences',
+    sql: `
+      ALTER TABLE notes ADD COLUMN kind TEXT NOT NULL DEFAULT 'text' CHECK(kind IN ('text', 'checklist'));
+      ALTER TABLE notes ADD COLUMN items_json TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE notes ADD COLUMN background TEXT NOT NULL DEFAULT 'default';
+      ALTER TABLE notes ADD COLUMN position REAL NOT NULL DEFAULT 0;
+      WITH ranked AS (SELECT uuid, row_number() OVER (ORDER BY updated_at DESC, uuid) AS rank FROM notes)
+        UPDATE notes SET position = (SELECT rank FROM ranked WHERE ranked.uuid = notes.uuid);
+      CREATE TABLE preferences (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+      CREATE INDEX notes_order_idx ON notes(archived, pinned DESC, position, updated_at DESC, uuid)
+        WHERE deleted_at IS NULL;
+    `,
+  },
 ] as const;

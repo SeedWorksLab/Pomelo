@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FlatList, StyleSheet, View } from 'react-native';
+import { FlatList, Image, LayoutAnimation, StyleSheet, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { ActivityIndicator, Button, Searchbar, SegmentedButtons, Text } from 'react-native-paper';
+import { ActivityIndicator, Appbar, Button, FAB, Menu, Searchbar, Text } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NoteCard } from '../components/note-card';
-import { getNotes, setNoteFlag } from '../database/notes';
+import { getNotes, moveNote, setNoteFlag } from '../database/notes';
 import { NOTE_LIMITS, type NotePreview } from '../models/note';
 import { useAppTheme } from '../theme';
 
 export default function NotesScreen() {
   const theme = useAppTheme();
   const [query, setQuery] = useState('');
+  const [menu, setMenu] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const moving = useRef(false);
   const [search, setSearch] = useState('');
   const [section, setSection] = useState('notes');
   const [notes, setNotes] = useState<NotePreview[]>([]);
@@ -76,16 +79,44 @@ export default function NotesScreen() {
     }
   }, [refresh]);
 
+  const reorder = useCallback(async (uuid: string, direction: number) => {
+    if (moving.current || loading) return;
+    const index = notes.findIndex((note) => note.uuid === uuid);
+    const targetIndex = Math.max(0, Math.min(notes.length - 1, index + direction));
+    if (targetIndex === index) return;
+    const target = notes[targetIndex];
+    if (!target || !notes[index] || target.pinned !== notes[index].pinned) return;
+    moving.current = true;
+    try {
+      await moveNote(uuid, target.uuid, direction > 0);
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+      const reordered = [...notes];
+      const [item] = reordered.splice(index, 1);
+      reordered.splice(targetIndex, 0, item);
+      setNotes(reordered);
+    } catch { setError('Could not save note order. Try again.'); }
+    finally { moving.current = false; }
+  }, [notes, loading]);
+
   return (
-    <SafeAreaView edges={['bottom', 'left', 'right']} style={styles.screen}>
+    <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
+      <Appbar.Header statusBarHeight={0}>
+        <View style={{ width: 48 }} />
+        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.spacing[2] }}>
+          <Image source={require('../../assets/pomelo-logo.jpg')} accessibilityLabel="Pomelo logo" style={{ width: 36, height: 36, borderRadius: theme.radii.medium }} />
+          <Text variant="titleLarge">Pomelo</Text>
+        </View>
+        <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={
+          <Appbar.Action icon="menu" accessibilityLabel="Open navigation menu" onPress={() => setMenu(true)} />
+        }>
+          <Menu.Item title="Notes" leadingIcon="note-outline" onPress={() => { setSection('notes'); setMenu(false); }} />
+          <Menu.Item title="Archive" leadingIcon="archive-outline" onPress={() => { setSection('archive'); setMenu(false); }} />
+          <Menu.Item title="Settings" leadingIcon="cog-outline" onPress={() => { setMenu(false); router.push('/settings'); }} />
+        </Menu>
+      </Appbar.Header>
       <View style={{ padding: theme.spacing[4], gap: theme.spacing[3] }}>
-        <Text variant="labelMedium">SeedWorks Lab · Local notes · Cloud not connected</Text>
         <Searchbar placeholder="Search notes" accessibilityLabel="Search local notes" value={query} onChangeText={setQuery} />
-        <SegmentedButtons value={section} onValueChange={setSection} buttons={[
-          { value: 'notes', label: 'Notes', accessibilityLabel: 'Active notes' },
-          { value: 'archive', label: 'Archive', accessibilityLabel: 'Archived notes' },
-        ]} />
-        <Button mode="contained" icon="plus" onPress={() => router.push('/note')}>New note</Button>
+        {section === 'archive' && <Text variant="titleMedium">Archive</Text>}
         {error && <View accessibilityLiveRegion="polite">
           <Text style={{ color: theme.colors.error }}>{error}</Text>
           <Button onPress={() => void refresh()}>Retry</Button>
@@ -94,8 +125,9 @@ export default function NotesScreen() {
       {loading ? <ActivityIndicator accessibilityLabel="Loading notes" /> : (
         <FlatList
           data={notes} keyExtractor={(note) => note.uuid}
-          contentContainerStyle={{ padding: theme.spacing[4], paddingTop: 0 }}
-          renderItem={({ item }) => <NoteCard note={item} onOpen={openNote} onFlag={changeFlag} />}
+          numColumns={2}
+          contentContainerStyle={{ padding: theme.spacing[2], paddingBottom: 100 }}
+          renderItem={({ item }) => <NoteCard note={item} onOpen={openNote} onFlag={changeFlag} onMove={reorder} />}
           initialNumToRender={10} maxToRenderPerBatch={10}
           ListEmptyComponent={<Text variant="bodyLarge">
             {search ? 'No matching notes.' : section === 'archive' ? 'No archived notes.' : 'A little space for your thoughts. Create your first note.'}
@@ -104,6 +136,14 @@ export default function NotesScreen() {
           keyboardShouldPersistTaps="handled"
         />
       )}
+      <View style={{ position: 'absolute', right: theme.spacing[4], bottom: theme.spacing[4] }}>
+        <Menu visible={adding} onDismiss={() => setAdding(false)} anchor={
+          <FAB icon="plus" accessibilityLabel="Add note" onPress={() => setAdding(true)} />
+        } anchorPosition="top">
+          <Menu.Item leadingIcon="text" title="Text note" onPress={() => { setAdding(false); router.push('/note'); }} />
+          <Menu.Item leadingIcon="checkbox-marked-outline" title="Checklist" onPress={() => { setAdding(false); router.push({ pathname: '/note', params: { kind: 'checklist' } }); }} />
+        </Menu>
+      </View>
     </SafeAreaView>
   );
 }

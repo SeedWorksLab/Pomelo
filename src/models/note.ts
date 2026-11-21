@@ -7,12 +7,20 @@ export interface Note {
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
+  kind: 'text' | 'checklist';
+  items: ChecklistItem[];
+  background: string;
 }
 
 export interface NoteInput {
   title: string;
   body: string;
+  kind?: 'text' | 'checklist';
+  items?: ChecklistItem[];
+  background?: string;
 }
+
+export interface ChecklistItem { id: string; text: string; done: boolean }
 
 export interface NotePreview extends Omit<Note, 'body'> {
   preview: string;

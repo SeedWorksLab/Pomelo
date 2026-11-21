@@ -4,7 +4,7 @@ Pomelo is SeedWorks Lab's private, minimal, local-first notetaking app. Think
 Google Keep's low-friction notes, without Google services, tracking or an account
 requirement. Future playful features must not compromise speed or privacy.
 
-## Foundation implemented here
+## Version 0.1.0
 
 - Android-first Expo app with a buildable web target.
 - Local SQLite text notes: create, edit, search, pin, archive and restore.
@@ -12,9 +12,13 @@ requirement. Future playful features must not compromise speed or privacy.
 - Light/dark Material 3 styling using the SeedWorks spacing/radius conventions.
 - Stable note UUIDs, timestamps and reserved soft-delete field for future sync.
 - Documented, tested boundaries for Seed Cloud and cross-app integrations.
+- Checklists with collapsed completed items and bulk uncheck/delete.
+- Two-column cards with drag/move ordering and bounded fading previews.
+- Persistent theme/preview preferences, pastel backgrounds and local images.
+- Supplied Pomelo logo/icon and README banner.
 
-No account, sync, sharing, cross-app import/export, attachments, checklists,
-labels, reminders, encryption layer or custom icon is shipped in this foundation.
+No account, sync, sharing, cross-app import/export, note attachments,
+labels, reminders or encryption layer is shipped in this release.
 Do not display nonfunctional controls advertising these capabilities.
 
 ## Design principles
@@ -44,5 +48,5 @@ explicit consent and provenance with the receiving app. Start with user-selected
 data, not automatic access to all notes. Integration must work without external
 internet services and must never bypass either app's permissions.
 
-Future fun features can include checklists, labels, local reminders and carefully
+Future fun features can include labels, local reminders and carefully
 scoped SeedWorks connections; each needs its own request and design.

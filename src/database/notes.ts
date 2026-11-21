@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { NOTE_LIMITS, type Note, type NoteInput, type NotePreview } from '../models/note';
-import { escapeSearchQuery, validateNote } from '../services/note-service';
+import { escapeSearchQuery, noteBody, validateNote } from '../services/note-service';
 import { getDatabase } from './database';
 
 interface NoteRow {
@@ -12,6 +12,9 @@ interface NoteRow {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  kind: Note['kind'];
+  items_json: string;
+  background: string;
 }
 
 function rowToNote(row: NoteRow): Note {
@@ -19,6 +22,7 @@ function rowToNote(row: NoteRow): Note {
     uuid: row.uuid, title: row.title, body: row.body,
     pinned: row.pinned === 1, archived: row.archived === 1,
     createdAt: row.created_at, updatedAt: row.updated_at, deletedAt: row.deleted_at,
+    kind: row.kind, items: JSON.parse(row.items_json || '[]') as Note['items'], background: row.background,
   };
 }
 
@@ -37,10 +41,10 @@ export async function getNotes(
   const pattern = `%${escapeSearchQuery(search)}%`;
   const rows = await database.getAllAsync<NoteRow>(
     `SELECT uuid, title, substr(body, 1, ?) AS body, pinned, archived,
-      created_at, updated_at, deleted_at FROM notes
+      created_at, updated_at, deleted_at, kind, '[]' AS items_json, background FROM notes
       WHERE deleted_at IS NULL AND archived = ?
       AND (title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')
-      ORDER BY pinned DESC, updated_at DESC, uuid ASC LIMIT ? OFFSET ?`,
+      ORDER BY pinned DESC, position ASC, updated_at DESC, uuid ASC LIMIT ? OFFSET ?`,
     NOTE_LIMITS.preview, archived ? 1 : 0, pattern, pattern, NOTE_LIMITS.page, offset,
   );
   return rows.map((row) => {
@@ -56,13 +60,15 @@ export async function createNote(input: NoteInput, db?: SQLiteDatabase): Promise
   const now = new Date().toISOString();
   // SQLite generates a random UUID v4 locally, with no native crypto dependency.
   const row = await database.getFirstAsync<{ uuid: string }>(
-    `INSERT INTO notes (uuid, title, body, created_at, updated_at)
+    `INSERT INTO notes (uuid, title, body, created_at, updated_at, kind, items_json, background, position)
       VALUES (
         lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' ||
         substr(lower(hex(randomblob(2))), 2) || '-' ||
         substr('89ab', (random() & 3) + 1, 1) || substr(lower(hex(randomblob(2))), 2) ||
-        '-' || lower(hex(randomblob(6))), ?, ?, ?, ?
-      ) RETURNING uuid`, input.title, input.body, now, now,
+        '-' || lower(hex(randomblob(6))), ?, ?, ?, ?, ?, ?, ?,
+        (SELECT COALESCE(MIN(position), 0) - 1 FROM notes)
+      ) RETURNING uuid`, input.title, noteBody(input), now, now, input.kind ?? 'text',
+    JSON.stringify(input.items ?? []), input.background ?? 'default',
   );
   if (!row) throw new Error('The note could not be saved.');
   return row.uuid;
@@ -73,10 +79,37 @@ export async function updateNote(uuid: string, input: NoteInput, db?: SQLiteData
   if (problem) throw new Error(problem);
   const database = db ?? (await getDatabase());
   const result = await database.runAsync(
-    'UPDATE notes SET title = ?, body = ?, updated_at = ? WHERE uuid = ? AND deleted_at IS NULL',
-    input.title, input.body, new Date().toISOString(), uuid,
+    'UPDATE notes SET title = ?, body = ?, updated_at = ?, kind = ?, items_json = ?, background = ? WHERE uuid = ? AND deleted_at IS NULL',
+    input.title, noteBody(input), new Date().toISOString(), input.kind ?? 'text',
+    JSON.stringify(input.items ?? []), input.background ?? 'default', uuid,
   );
   if (result.changes !== 1) throw new Error('The note no longer exists.');
+}
+
+export async function moveNote(uuid: string, target: string, after: boolean, db?: SQLiteDatabase): Promise<void> {
+  const database = db ?? await getDatabase();
+  // One atomic statement: no partially persisted reorder, even if the process stops.
+  const result = await database.runAsync(
+    `WITH ranked AS MATERIALIZED (
+      SELECT uuid, row_number() OVER (ORDER BY position, updated_at DESC, uuid) AS rank
+      FROM notes WHERE deleted_at IS NULL AND
+        (pinned, archived) = (SELECT pinned, archived FROM notes WHERE uuid = ?)
+    )
+    UPDATE notes SET position = CASE WHEN uuid = ?
+      THEN (SELECT rank FROM ranked WHERE uuid = ?) + ?
+      ELSE (SELECT rank FROM ranked WHERE ranked.uuid = notes.uuid) END
+    WHERE uuid IN (SELECT uuid FROM ranked)
+      AND EXISTS (SELECT 1 FROM ranked WHERE uuid = ?)
+      AND EXISTS (SELECT 1 FROM ranked WHERE uuid = ?)`,
+    uuid, uuid, target, after ? 0.5 : -0.5, target, uuid,
+  );
+  if (result.changes < 1) throw new Error('Could not move note.');
+}
+
+export async function deleteNote(uuid: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('UPDATE notes SET deleted_at = ?, updated_at = ? WHERE uuid = ?',
+    new Date().toISOString(), new Date().toISOString(), uuid);
 }
 
 export async function setNoteFlag(

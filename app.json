@@ -3,6 +3,7 @@
     "name": "Pomelo",
     "slug": "pomelo",
     "version": "0.1.0",
+    "icon": "./assets/pomelo-logo.jpg",
     "scheme": "pomelo",
     "userInterfaceStyle": "automatic",
     "android": {
@@ -21,7 +22,11 @@
         "android.permission.VIBRATE"
       ]
     },
-    "plugins": ["expo-router", "expo-sqlite"],
+    "plugins": ["expo-router", "expo-sqlite", ["expo-image-picker", {
+      "photosPermission": false,
+      "cameraPermission": false,
+      "microphonePermission": false
+    }]],
     "updates": { "enabled": false },
     "experiments": { "typedRoutes": true }
   }

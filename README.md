@@ -1,3 +1,5 @@
+![Pomelo banner](assets/pomelo-banner.png)
+
 # Pomelo
 
 Private, local-first notes from **SeedWorks Lab**. A minimal, Google-free
@@ -20,10 +22,18 @@ npm run web
 Stack: Expo SDK 57, React Native, strict TypeScript, Expo Router, React Native
 Paper (Material 3), SQLite. No mandatory account or cloud dependency.
 
-## Foundation
+## Version 0.1.0
 
-Create/edit text notes, search, pin and archive locally. Light and dark themes
-follow system appearance. Cloud sync and cross-app exchange are **planned, not
+Create/edit text notes and checklists, search, pin and archive locally. Long press
+and drag cards to reorder them, or use their accessible move buttons. Completed
+checklist items live in a collapsed Done section; note options can uncheck or
+delete them together. Save explicitly before leaving an editor.
+
+Use the right-hand menu for the archive and settings: system/light/dark appearance
+and preview cutoff. Notes support pastel colors, bundled Pomelo artwork, and
+images imported into private local storage. The supplied logo is the app icon.
+
+Cloud sync and cross-app exchange are **planned, not
 connected**. No analytics, remote assets, Google APIs or app update checks.
 SQLite is not encrypted by Pomelo; this is an early foundation, not a production
 security guarantee or a backup system.

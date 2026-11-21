@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { MIGRATIONS } from '../../src/database/migrations';
-import { createNote, getNote, getNotes, setNoteFlag, updateNote } from '../../src/database/notes';
+import { createNote, getNote, getNotes, moveNote, setNoteFlag, updateNote } from '../../src/database/notes';
 
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
 
@@ -24,11 +24,48 @@ beforeEach(() => {
 
 afterEach(() => sqlite.close());
 
-it('reruns migration SQL safely and enforces boolean constraints', () => {
-  for (const migration of MIGRATIONS) sqlite.exec(migration.sql);
+it('keeps the original migration repeatable and enforces boolean constraints', () => {
+  sqlite.exec(MIGRATIONS[0].sql);
   expect(() => sqlite.exec(`INSERT INTO notes
     (uuid, title, body, pinned, created_at, updated_at)
     VALUES ('bad', '', '', 2, '', '')`)).toThrow();
+});
+
+it('upgrades existing text notes without changing their content or identity', () => {
+  const legacy = new DatabaseSync(':memory:');
+  try {
+    legacy.exec(MIGRATIONS[0].sql);
+    legacy.exec(`INSERT INTO notes(uuid, title, body, created_at, updated_at)
+      VALUES ('old', 'Existing', 'Never lose me', '2026-01-01', '2026-01-01')`);
+    legacy.exec(MIGRATIONS[1].sql);
+    expect(legacy.prepare('SELECT uuid, title, body, kind, items_json, background FROM notes').get())
+      .toEqual({ uuid: 'old', title: 'Existing', body: 'Never lose me', kind: 'text', items_json: '[]', background: 'default' });
+  } finally { legacy.close(); }
+});
+
+it('saves checklist item order, completion and appearance, and searches item text', async () => {
+  const items = [{ id: 'one', text: 'Citrus', done: false }, { id: 'two', text: 'Tea', done: true }];
+  const uuid = await createNote({ title: 'Shopping', body: '', kind: 'checklist', items, background: 'mint' }, db);
+  expect(await getNote(uuid, db)).toMatchObject({ kind: 'checklist', items, background: 'mint' });
+  expect((await getNotes(false, 'Tea', 0, db))[0].preview).toBe('☐ Citrus\n☑ Tea');
+  await updateNote(uuid, { title: 'Shopping', body: '', kind: 'checklist', items: items.slice(0, 1), background: 'peach' }, db);
+  expect(await getNotes(false, 'Tea', 0, db)).toEqual([]);
+  expect((await getNote(uuid, db))?.items).toEqual(items.slice(0, 1));
+});
+
+it('persists repeated moves without position collisions or changing note text', async () => {
+  const a = await createNote({ title: 'A', body: 'original' }, db);
+  const b = await createNote({ title: 'B', body: '' }, db);
+  const c = await createNote({ title: 'C', body: '' }, db);
+  await moveNote(a, c, false, db);
+  expect((await getNotes(false, '', 0, db)).map((note) => note.uuid)).toEqual([a, c, b]);
+  for (let index = 0; index < 100; index += 1) {
+    await moveNote(a, b, true, db);
+    await moveNote(a, c, false, db);
+  }
+  expect((await getNotes(false, '', 0, db)).map((note) => note.uuid)).toEqual([a, c, b]);
+  expect((await getNote(a, db))?.body).toBe('original');
+  await expect(moveNote(a, 'missing', true, db)).rejects.toThrow();
 });
 
 it('creates stable UUID v4 notes, preserves text and updates the same record', async () => {
