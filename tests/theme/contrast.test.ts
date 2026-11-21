@@ -1,4 +1,4 @@
-import { darkColors, lightColors } from '../../src/theme/tokens/colors';
+import { darkColors, lightColors, pastelColors } from '../../src/theme/tokens/colors';
 
 function luminance(hex: string): number {
   const channels = hex.slice(1).match(/.{2}/g)!.map((channel) => {
@@ -20,4 +20,10 @@ describe.each([['light', lightColors], ['dark', darkColors]] as const)('%s contr
     const b = luminance(colors[background]);
     expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toBeGreaterThanOrEqual(4.5);
   });
+});
+
+it.each(Object.entries(pastelColors))('keeps text readable on the %s pastel in either mode', (_, color) => {
+  const foreground = luminance(lightColors.onSurface);
+  const background = luminance(color);
+  expect((background + 0.05) / (foreground + 0.05)).toBeGreaterThanOrEqual(4.5);
 });

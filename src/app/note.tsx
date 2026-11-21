@@ -8,7 +8,8 @@ import { NOTE_LIMITS, type ChecklistItem } from '../models/note';
 import { validateNote } from '../services/note-service';
 import { useAppTheme } from '../theme';
 import { backgroundColor, backgroundImage, backgrounds, imageBackgrounds } from '../theme/backgrounds';
-import { importBackground } from '../services/appearance';
+import { importBackground } from '../integrations/local-images';
+import { deleteCompleted, uncheckAll, updateItem } from '../services/checklist-service';
 
 export default function NoteScreen() {
   const theme = useAppTheme();
@@ -111,11 +112,11 @@ export default function NoteScreen() {
       onPress={() => setItems((previous) => previous.filter((value) => value.id !== item.id))} />
     <TextInput mode="flat" placeholder="List item" accessibilityLabel="Checklist item"
       value={item.text} maxLength={1000} editable={!saving}
-      onChangeText={(text) => setItems((previous) => previous.map((value) => value.id === item.id ? { ...value, text } : value))}
+      onChangeText={(text) => setItems((previous) => updateItem(previous, item.id, { text }))}
       style={{ flex: 1, textDecorationLine: item.done ? 'line-through' : 'none' }} />
     <Checkbox.Android status={item.done ? 'checked' : 'unchecked'} disabled={saving}
       accessibilityLabel={`${item.done ? 'Uncheck' : 'Check'} ${item.text || 'empty item'}`}
-      onPress={() => setItems((previous) => previous.map((value) => value.id === item.id ? { ...value, done: !value.done } : value))} />
+      onPress={() => setItems((previous) => updateItem(previous, item.id, { done: !item.done }))} />
   </View>;
 
   return (
@@ -139,7 +140,7 @@ export default function NoteScreen() {
             <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={
               <IconButton icon="dots-vertical" accessibilityLabel="Note options" disabled={saving || loadFailed} onPress={() => setMenu(true)} />
             }>
-              {kind === 'checklist' && <Menu.Item title="Uncheck all items" onPress={() => { setItems((previous) => previous.map((item) => ({ ...item, done: false }))); setMenu(false); }} />}
+              {kind === 'checklist' && <Menu.Item title="Uncheck all items" onPress={() => { setItems(uncheckAll); setMenu(false); }} />}
               {kind === 'checklist' && <Menu.Item title="Delete checked items" onPress={() => { setAction('items'); setMenu(false); }} />}
               {uuid && <Menu.Item title="Delete note" onPress={() => { setAction('note'); setMenu(false); }} />}
             </Menu>
@@ -179,7 +180,7 @@ export default function NoteScreen() {
           <Dialog.Actions>
             <Button disabled={saving} onPress={() => setAction(null)}>Cancel</Button>
             <Button disabled={saving} onPress={() => {
-              if (action === 'items') { setItems((previous) => previous.filter((item) => !item.done)); setAction(null); }
+              if (action === 'items') { setItems(deleteCompleted); setAction(null); }
               else if (uuid) {
                 saveLock.current = true;
                 setSaving(true);

@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FlatList, Image, LayoutAnimation, StyleSheet, View } from 'react-native';
+import { Image, LayoutAnimation, StyleSheet, View } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 import { router, useFocusEffect } from 'expo-router';
 import { ActivityIndicator, Appbar, Button, FAB, Menu, Searchbar, Text } from 'react-native-paper';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NoteCard } from '../components/note-card';
 import { getNotes, moveNote, setNoteFlag } from '../database/notes';
 import { NOTE_LIMITS, type NotePreview } from '../models/note';
 import { useAppTheme } from '../theme';
+import { findDropTarget, planNoteMove, type CardBounds } from '../services/note-order';
 
 export default function NotesScreen() {
   const theme = useAppTheme();
+  const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState(false);
   const [adding, setAdding] = useState(false);
   const moving = useRef(false);
+  const cards = useRef(new Map<string, View>());
   const [search, setSearch] = useState('');
   const [section, setSection] = useState('notes');
   const [notes, setNotes] = useState<NotePreview[]>([]);
@@ -51,7 +55,7 @@ export default function NotesScreen() {
   }, [refresh]));
 
   const loadMore = async () => {
-    if (!hasMore || loading || paging.current) return;
+    if (!hasMore || loading || paging.current || moving.current) return;
     paging.current = true;
     const current = request.current;
     try {
@@ -80,23 +84,35 @@ export default function NotesScreen() {
   }, [refresh]);
 
   const reorder = useCallback(async (uuid: string, direction: number) => {
-    if (moving.current || loading) return;
-    const index = notes.findIndex((note) => note.uuid === uuid);
-    const targetIndex = Math.max(0, Math.min(notes.length - 1, index + direction));
-    if (targetIndex === index) return;
-    const target = notes[targetIndex];
-    if (!target || !notes[index] || target.pinned !== notes[index].pinned) return;
+    if (moving.current || loading || paging.current) return;
+    const current = request.current;
+    const plan = planNoteMove(notes, uuid, direction);
+    if (!plan) return;
     moving.current = true;
     try {
-      await moveNote(uuid, target.uuid, direction > 0);
+      await moveNote(uuid, plan.target, plan.after);
+      if (current !== request.current) return;
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-      const reordered = [...notes];
-      const [item] = reordered.splice(index, 1);
-      reordered.splice(targetIndex, 0, item);
-      setNotes(reordered);
+      setNotes(plan.notes);
     } catch { setError('Could not save note order. Try again.'); }
     finally { moving.current = false; }
   }, [notes, loading]);
+
+  const registerCard = useCallback((uuid: string, view: View | null) => {
+    if (view) cards.current.set(uuid, view);
+    else cards.current.delete(uuid);
+  }, []);
+
+  const drop = useCallback(async (uuid: string, x: number, y: number) => {
+    const current = request.current;
+    const bounds = await Promise.all([...cards.current.entries()].filter(([id]) => id !== uuid).map(([id, view]) =>
+      new Promise<CardBounds>((resolve) => {
+        view.measureInWindow((left, top, width, height) => resolve({ id, x: left, y: top, width, height }));
+      })));
+    if (current !== request.current) return;
+    const target = findDropTarget(bounds, x, y);
+    if (target) await reorder(uuid, notes.findIndex((note) => note.uuid === target) - notes.findIndex((note) => note.uuid === uuid));
+  }, [notes, reorder]);
 
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
@@ -123,12 +139,14 @@ export default function NotesScreen() {
         </View>}
       </View>
       {loading ? <ActivityIndicator accessibilityLabel="Loading notes" /> : (
-        <FlatList
+        <FlashList
           data={notes} keyExtractor={(note) => note.uuid}
           numColumns={2}
+          masonry
+          maintainVisibleContentPosition={{ disabled: true }}
           contentContainerStyle={{ padding: theme.spacing[2], paddingBottom: 100 }}
-          renderItem={({ item }) => <NoteCard note={item} onOpen={openNote} onFlag={changeFlag} onMove={reorder} />}
-          initialNumToRender={10} maxToRenderPerBatch={10}
+          renderItem={({ item }) => <NoteCard note={item} onOpen={openNote} onFlag={changeFlag} onMove={reorder}
+            onDrop={drop} onRegister={registerCard} />}
           ListEmptyComponent={<Text variant="bodyLarge">
             {search ? 'No matching notes.' : section === 'archive' ? 'No archived notes.' : 'A little space for your thoughts. Create your first note.'}
           </Text>}
@@ -136,7 +154,7 @@ export default function NotesScreen() {
           keyboardShouldPersistTaps="handled"
         />
       )}
-      <View style={{ position: 'absolute', right: theme.spacing[4], bottom: theme.spacing[4] }}>
+      <View style={{ position: 'absolute', right: theme.spacing[4] + insets.right, bottom: theme.spacing[4] + insets.bottom }}>
         <Menu visible={adding} onDismiss={() => setAdding(false)} anchor={
           <FAB icon="plus" accessibilityLabel="Add note" onPress={() => setAdding(true)} />
         } anchorPosition="top">

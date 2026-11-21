@@ -8,8 +8,7 @@ alternative to Keep, with room for future playful features.
 ## Getting started
 
 Node.js 22.13+ and npm are required (repository tests use Node's built-in SQLite).
-Android builds also need the Android SDK/JDK
-used by the sibling SeedWorks apps.
+Android builds also need the Android SDK and JDK 21 (`JAVA_HOME` must point to it).
 
 ```sh
 npm ci
@@ -32,6 +31,8 @@ delete them together. Save explicitly before leaving an editor.
 Use the right-hand menu for the archive and settings: system/light/dark appearance
 and preview cutoff. Notes support pastel colors, bundled Pomelo artwork, and
 images imported into private local storage. The supplied logo is the app icon.
+The feed uses FlashList's virtualized masonry layout; drag onto another card to
+change its position within the loaded notes and pinned/unpinned group.
 
 Cloud sync and cross-app exchange are **planned, not
 connected**. No analytics, remote assets, Google APIs or app update checks.

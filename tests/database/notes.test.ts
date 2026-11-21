@@ -1,7 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { MIGRATIONS } from '../../src/database/migrations';
-import { createNote, getNote, getNotes, moveNote, setNoteFlag, updateNote } from '../../src/database/notes';
+import { createNote, deleteNote, getNote, getNotes, moveNote, setNoteFlag, updateNote } from '../../src/database/notes';
+import { defaultPreferences, loadPreferences, savePreferences } from '../../src/database/preferences';
 
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
 
@@ -23,6 +24,17 @@ beforeEach(() => {
 });
 
 afterEach(() => sqlite.close());
+
+it('persists appearance settings and validates restored values', async () => {
+  expect(await loadPreferences(db)).toEqual(defaultPreferences);
+  await savePreferences({ mode: 'dark', cutoff: 8 }, db);
+  expect(await loadPreferences(db)).toEqual({ mode: 'dark', cutoff: 8 });
+  await savePreferences({ mode: 'light', cutoff: 3 }, db);
+  expect(await loadPreferences(db)).toEqual({ mode: 'light', cutoff: 3 });
+  sqlite.prepare('UPDATE preferences SET value = ?').run('{"mode":"unexpected","cutoff":900}');
+  expect(await loadPreferences(db)).toEqual(defaultPreferences);
+  await expect(savePreferences({ mode: 'dark', cutoff: 900 }, db)).rejects.toThrow();
+});
 
 it('keeps the original migration repeatable and enforces boolean constraints', () => {
   sqlite.exec(MIGRATIONS[0].sql);
@@ -88,6 +100,16 @@ it('rejects invalid input before persisting it and reports missing updates', asy
   await expect(setNoteFlag('missing', 'pinned', true, db)).rejects.toThrow();
   expect(await getNote('missing', db)).toBeNull();
   expect(await getNotes(false, '', 0, db)).toEqual([]);
+});
+
+it('soft-deletes notes without destroying their stored content', async () => {
+  const uuid = await createNote({ title: 'Keep identity', body: 'Private text' }, db);
+  await deleteNote(uuid, db);
+  expect(await getNote(uuid, db)).toBeNull();
+  expect(await getNotes(false, '', 0, db)).toEqual([]);
+  expect(sqlite.prepare('SELECT body, deleted_at FROM notes WHERE uuid = ?').get(uuid))
+    .toMatchObject({ body: 'Private text', deleted_at: expect.stringMatching(/Z$/) });
+  await expect(deleteNote(uuid, db)).rejects.toThrow();
 });
 
 it('pins, archives and restores notes and excludes soft-deleted notes', async () => {

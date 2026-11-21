@@ -22,11 +22,12 @@
         "android.permission.VIBRATE"
       ]
     },
+    "web": { "favicon": "./assets/pomelo-logo.jpg" },
     "plugins": ["expo-router", "expo-sqlite", ["expo-image-picker", {
       "photosPermission": false,
       "cameraPermission": false,
       "microphonePermission": false
-    }]],
+    }], "./plugins/with-private-image-picker"],
     "updates": { "enabled": false },
     "experiments": { "typedRoutes": true }
   }

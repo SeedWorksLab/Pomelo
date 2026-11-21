@@ -8,6 +8,9 @@ app's SQLite database. User-selected background images are copied into private
 app storage using the system image picker; they are never uploaded. Bundled
 Pomelo artwork is local. Removing a background does not immediately erase its
 local image file, so unsaved changes cannot invalidate another note's image.
+The image picker does not request camera, microphone, or broad storage access.
+Its optional Play Services picker-backport declaration is removed by a local
+Expo configuration plugin; Android's system picker/fallback is used instead.
 Android automatic backup is disabled; unnecessary
 permissions are blocked. No Google service or API is part of the app.
 

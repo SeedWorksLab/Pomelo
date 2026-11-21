@@ -1,10 +1,11 @@
-import { memo, useRef, useState } from 'react';
+import { memo, useRef } from 'react';
+import { useRecyclingState } from '@shopify/flash-list';
 import { Animated, ImageBackground, PanResponder, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Card, IconButton, Menu, Text } from 'react-native-paper';
 import type { NotePreview } from '../models/note';
 import { useAppTheme } from '../theme';
-import { backgroundColor, backgroundImage } from '../theme/backgrounds';
+import { backgroundColor, backgroundImage, pastelInk } from '../theme/backgrounds';
 import { usePreferences } from '../theme/preferences';
 
 interface Props {
@@ -12,25 +13,25 @@ interface Props {
   onOpen: (uuid: string) => void;
   onFlag: (uuid: string, flag: 'pinned' | 'archived', value: boolean) => void;
   onMove: (uuid: string, direction: number) => void;
+  onDrop: (uuid: string, x: number, y: number) => void;
+  onRegister: (uuid: string, view: View | null) => void;
 }
 
-export const NoteCard = memo(function NoteCard({ note, onOpen, onFlag, onMove }: Props) {
+export const NoteCard = memo(function NoteCard({ note, onOpen, onFlag, onMove, onDrop, onRegister }: Props) {
   const theme = useAppTheme();
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenu] = useRecyclingState(false, [note.uuid]);
   const { preferences } = usePreferences();
   const translation = useRef(new Animated.ValueXY()).current;
   const armed = useRef(false);
-  const callbacks = useRef({ onMove, uuid: note.uuid });
-  callbacks.current = { onMove, uuid: note.uuid };
+  const callbacks = useRef({ onDrop, uuid: note.uuid });
+  callbacks.current = { onDrop, uuid: note.uuid };
   const responder = useRef(PanResponder.create({
     onMoveShouldSetPanResponder: (_, gesture) => armed.current && Math.abs(gesture.dy) + Math.abs(gesture.dx) > 8,
     onPanResponderMove: (_, gesture) => translation.setValue({ x: gesture.dx, y: gesture.dy }),
     onPanResponderRelease: (_, gesture) => {
       armed.current = false;
       if (Math.abs(gesture.dy) + Math.abs(gesture.dx) > 36) {
-        const rows = Math.abs(gesture.dy) > 60 ? Math.round(gesture.dy / 180) : 0;
-        const columns = Math.abs(gesture.dx) > 60 ? Math.sign(gesture.dx) : 0;
-        callbacks.current.onMove(callbacks.current.uuid, rows * 2 + columns || (gesture.dy > 0 ? 1 : -1));
+        callbacks.current.onDrop(callbacks.current.uuid, gesture.moveX, gesture.moveY);
       }
       Animated.spring(translation, { toValue: { x: 0, y: 0 }, useNativeDriver: true }).start();
     },
@@ -41,8 +42,8 @@ export const NoteCard = memo(function NoteCard({ note, onOpen, onFlag, onMove }:
   })).current;
   const image = backgroundImage(note.background);
   const color = note.background === 'default' ? theme.colors.surface : backgroundColor(note.background) ?? theme.colors.surface;
-  const ink = note.background === 'default' || image ? theme.colors.onSurface : theme.dark ? theme.colors.inverseOnSurface : theme.colors.onSurface;
-  const content = <View style={{ padding: theme.spacing[3], backgroundColor: image ? theme.colors.surface : undefined, opacity: image ? 0.94 : 1 }}>
+  const ink = note.background === 'default' || image ? theme.colors.onSurface : pastelInk;
+  const content = <View style={{ padding: theme.spacing[3], backgroundColor: image ? `${theme.colors.surface}E6` : undefined }}>
     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
       <Text variant="titleMedium" numberOfLines={2} style={{ color: ink, flex: 1 }}>{note.title || 'Untitled note'}</Text>
       <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={
@@ -65,12 +66,15 @@ export const NoteCard = memo(function NoteCard({ note, onOpen, onFlag, onMove }:
         <LinearGradient pointerEvents="none" colors={[`${color}00`, color]} style={styles.fade} />}
     </View>}
   </View>;
-  return <Animated.View {...responder.panHandlers} style={{ flex: 1, margin: theme.spacing[1], transform: translation.getTranslateTransform() }}>
+  return <Animated.View {...responder.panHandlers}
+    style={{ margin: theme.spacing[1], transform: translation.getTranslateTransform() }}>
+    <View collapsable={false} ref={(view) => onRegister(note.uuid, view)}>
     <Card mode="outlined" onPress={() => { armed.current = false; onOpen(note.uuid); }}
       onLongPress={() => { armed.current = true; }} accessibilityLabel={`Open ${note.title || 'untitled note'}`}
       style={{ backgroundColor: color, overflow: 'hidden', borderRadius: theme.radii.large }}>
-      {image ? <ImageBackground source={image} imageStyle={{ opacity: 0.35 }}>{content}</ImageBackground> : content}
+      {image ? <ImageBackground source={image}>{content}</ImageBackground> : content}
     </Card>
+    </View>
   </Animated.View>;
 });
 

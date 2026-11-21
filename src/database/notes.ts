@@ -106,10 +106,12 @@ export async function moveNote(uuid: string, target: string, after: boolean, db?
   if (result.changes < 1) throw new Error('Could not move note.');
 }
 
-export async function deleteNote(uuid: string): Promise<void> {
-  const db = await getDatabase();
-  await db.runAsync('UPDATE notes SET deleted_at = ?, updated_at = ? WHERE uuid = ?',
-    new Date().toISOString(), new Date().toISOString(), uuid);
+export async function deleteNote(uuid: string, db?: SQLiteDatabase): Promise<void> {
+  const database = db ?? await getDatabase();
+  const now = new Date().toISOString();
+  const result = await database.runAsync('UPDATE notes SET deleted_at = ?, updated_at = ? WHERE uuid = ? AND deleted_at IS NULL',
+    now, now, uuid);
+  if (result.changes !== 1) throw new Error('The note no longer exists.');
 }
 
 export async function setNoteFlag(

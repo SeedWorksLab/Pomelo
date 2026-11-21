@@ -13,7 +13,7 @@ requirement. Future playful features must not compromise speed or privacy.
 - Stable note UUIDs, timestamps and reserved soft-delete field for future sync.
 - Documented, tested boundaries for Seed Cloud and cross-app integrations.
 - Checklists with collapsed completed items and bulk uncheck/delete.
-- Two-column cards with drag/move ordering and bounded fading previews.
+- Two-column masonry cards with drag/move ordering and bounded fading previews.
 - Persistent theme/preview preferences, pastel backgrounds and local images.
 - Supplied Pomelo logo/icon and README banner.
 

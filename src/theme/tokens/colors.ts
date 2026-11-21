@@ -23,3 +23,8 @@ export const darkColors = {
   error: '#FFB4AB', onError: '#690005',
   errorContainer: '#93000A', onErrorContainer: '#FFDAD6',
 };
+
+export const pastelColors = {
+  default: '#FFF8EF', peach: '#FFE1CF', mint: '#DCEEDC',
+  lavender: '#EAE0F5', lemon: '#FFF0BD',
+} as const;

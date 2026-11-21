@@ -13,7 +13,7 @@ Text/on-surface, primary/on-primary, primary-container/on-container and
 error/on-error pairs are checked for WCAG AA (4.5:1) in both modes by tests.
 Disabled controls are not used as the only way to convey status.
 
-Use a two-column, virtualized Keep-inspired notes grid for version 0.1.0.
+Use a two-column, virtualized masonry notes grid for version 0.1.0.
 Card previews are bounded; the editor shows the full note. Search, archive and
 pin actions have explicit labels. Keep decorative work off startup/save paths.
 

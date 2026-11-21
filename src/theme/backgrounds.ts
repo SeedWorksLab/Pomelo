@@ -1,9 +1,12 @@
+import { lightColors, pastelColors } from './tokens/colors';
+
+export const pastelInk = lightColors.onSurface;
 export const backgrounds = {
-  default: { label: 'Default', color: '#FFF8EF' },
-  peach: { label: 'Peach', color: '#FFE1CF' },
-  mint: { label: 'Mint', color: '#DCEEDC' },
-  lavender: { label: 'Lavender', color: '#EAE0F5' },
-  lemon: { label: 'Lemon', color: '#FFF0BD' },
+  default: { label: 'Default', color: pastelColors.default },
+  peach: { label: 'Peach', color: pastelColors.peach },
+  mint: { label: 'Mint', color: pastelColors.mint },
+  lavender: { label: 'Lavender', color: pastelColors.lavender },
+  lemon: { label: 'Lemon', color: pastelColors.lemon },
 } as const;
 
 export const imageBackgrounds = {
