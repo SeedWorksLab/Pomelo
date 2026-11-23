@@ -5,10 +5,12 @@ import { router, useFocusEffect } from 'expo-router';
 import { ActivityIndicator, Appbar, Button, FAB, Menu, Searchbar, Text } from 'react-native-paper';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NoteCard } from '../components/note-card';
+import { NavigationDrawer } from '../components/navigation-drawer';
 import { getNotes, moveNote, setNoteFlag } from '../database/notes';
 import { NOTE_LIMITS, type NotePreview } from '../models/note';
 import { useAppTheme } from '../theme';
 import { findDropTarget, planNoteMove, type CardBounds } from '../services/note-order';
+import { getNoteGridLayout } from '../services/note-grid';
 
 export default function NotesScreen() {
   const theme = useAppTheme();
@@ -19,13 +21,15 @@ export default function NotesScreen() {
   const moving = useRef(false);
   const cards = useRef(new Map<string, View>());
   const [search, setSearch] = useState('');
-  const [section, setSection] = useState('notes');
+  const [section, setSection] = useState<'notes' | 'archive'>('notes');
   const [notes, setNotes] = useState<NotePreview[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const request = useRef(0);
   const paging = useRef(false);
+  const [gridWidth, setGridWidth] = useState(0);
+  const grid = getNoteGridLayout(gridWidth, theme.spacing[2], theme.spacing[1]);
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(query), 200);
@@ -89,12 +93,16 @@ export default function NotesScreen() {
     const plan = planNoteMove(notes, uuid, direction);
     if (!plan) return;
     moving.current = true;
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setNotes(plan.notes);
     try {
       await moveNote(uuid, plan.target, plan.after);
-      if (current !== request.current) return;
-      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-      setNotes(plan.notes);
-    } catch { setError('Could not save note order. Try again.'); }
+    } catch {
+      if (current === request.current) {
+        setNotes(notes);
+        setError('Could not save note order. Try again.');
+      }
+    }
     finally { moving.current = false; }
   }, [notes, loading]);
 
@@ -117,18 +125,13 @@ export default function NotesScreen() {
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
       <Appbar.Header statusBarHeight={0}>
-        <View style={{ width: 48 }} />
+        <Appbar.Action icon="menu" accessibilityLabel="Open navigation menu"
+          accessibilityState={{ expanded: menu }} onPress={() => { setAdding(false); setMenu(true); }} />
         <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.spacing[2] }}>
           <Image source={require('../../assets/pomelo-logo.jpg')} accessibilityLabel="Pomelo logo" style={{ width: 36, height: 36, borderRadius: theme.radii.medium }} />
           <Text variant="titleLarge">Pomelo</Text>
         </View>
-        <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={
-          <Appbar.Action icon="menu" accessibilityLabel="Open navigation menu" onPress={() => setMenu(true)} />
-        }>
-          <Menu.Item title="Notes" leadingIcon="note-outline" onPress={() => { setSection('notes'); setMenu(false); }} />
-          <Menu.Item title="Archive" leadingIcon="archive-outline" onPress={() => { setSection('archive'); setMenu(false); }} />
-          <Menu.Item title="Settings" leadingIcon="cog-outline" onPress={() => { setMenu(false); router.push('/settings'); }} />
-        </Menu>
+        <View style={{ width: 48 }} />
       </Appbar.Header>
       <View style={{ padding: theme.spacing[4], gap: theme.spacing[3] }}>
         <Searchbar placeholder="Search notes" accessibilityLabel="Search local notes" value={query} onChangeText={setQuery} />
@@ -138,14 +141,16 @@ export default function NotesScreen() {
           <Button onPress={() => void refresh()}>Retry</Button>
         </View>}
       </View>
-      {loading ? <ActivityIndicator accessibilityLabel="Loading notes" /> : (
+      <View style={styles.grid} onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}>
+      {loading ? <ActivityIndicator accessibilityLabel="Loading notes" /> : gridWidth > 0 && (
         <FlashList
           data={notes} keyExtractor={(note) => note.uuid}
-          numColumns={2}
+          numColumns={grid.columns}
           masonry
           maintainVisibleContentPosition={{ disabled: true }}
           contentContainerStyle={{ padding: theme.spacing[2], paddingBottom: 100 }}
-          renderItem={({ item }) => <NoteCard note={item} onOpen={openNote} onFlag={changeFlag} onMove={reorder}
+          extraData={grid.cardWidth}
+          renderItem={({ item }) => <NoteCard note={item} width={grid.cardWidth} onOpen={openNote} onFlag={changeFlag} onMove={reorder}
             onDrop={drop} onRegister={registerCard} />}
           ListEmptyComponent={<Text variant="bodyLarge">
             {search ? 'No matching notes.' : section === 'archive' ? 'No archived notes.' : 'A little space for your thoughts. Create your first note.'}
@@ -154,6 +159,7 @@ export default function NotesScreen() {
           keyboardShouldPersistTaps="handled"
         />
       )}
+      </View>
       <View style={{ position: 'absolute', right: theme.spacing[4] + insets.right, bottom: theme.spacing[4] + insets.bottom }}>
         <Menu visible={adding} onDismiss={() => setAdding(false)} anchor={
           <FAB icon="plus" accessibilityLabel="Add note" onPress={() => setAdding(true)} />
@@ -162,8 +168,14 @@ export default function NotesScreen() {
           <Menu.Item leadingIcon="checkbox-marked-outline" title="Checklist" onPress={() => { setAdding(false); router.push({ pathname: '/note', params: { kind: 'checklist' } }); }} />
         </Menu>
       </View>
+      <NavigationDrawer visible={menu} section={section} onClose={() => setMenu(false)}
+        onSelect={(destination) => {
+          setMenu(false);
+          if (destination === 'settings') router.push('/settings');
+          else setSection(destination);
+        }} />
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({ screen: { flex: 1 } });
+const styles = StyleSheet.create({ screen: { flex: 1 }, grid: { flex: 1 } });

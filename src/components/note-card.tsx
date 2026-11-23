@@ -1,23 +1,25 @@
 import { memo, useRef } from 'react';
 import { useRecyclingState } from '@shopify/flash-list';
-import { Animated, ImageBackground, PanResponder, StyleSheet, View } from 'react-native';
+import { Animated, ImageBackground, PanResponder, Platform, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Card, IconButton, Menu, Text } from 'react-native-paper';
 import type { NotePreview } from '../models/note';
 import { useAppTheme } from '../theme';
 import { backgroundColor, backgroundImage, pastelInk } from '../theme/backgrounds';
 import { usePreferences } from '../theme/preferences';
+import { WebNoteDrag } from './web-note-drag';
 
 interface Props {
   note: NotePreview;
+  width: number;
   onOpen: (uuid: string) => void;
   onFlag: (uuid: string, flag: 'pinned' | 'archived', value: boolean) => void;
   onMove: (uuid: string, direction: number) => void;
-  onDrop: (uuid: string, x: number, y: number) => void;
+  onDrop: (uuid: string, x: number, y: number) => Promise<void>;
   onRegister: (uuid: string, view: View | null) => void;
 }
 
-export const NoteCard = memo(function NoteCard({ note, onOpen, onFlag, onMove, onDrop, onRegister }: Props) {
+export const NoteCard = memo(function NoteCard({ note, width, onOpen, onFlag, onMove, onDrop, onRegister }: Props) {
   const theme = useAppTheme();
   const [menu, setMenu] = useRecyclingState(false, [note.uuid]);
   const { preferences } = usePreferences();
@@ -30,10 +32,16 @@ export const NoteCard = memo(function NoteCard({ note, onOpen, onFlag, onMove, o
     onPanResponderMove: (_, gesture) => translation.setValue({ x: gesture.dx, y: gesture.dy }),
     onPanResponderRelease: (_, gesture) => {
       armed.current = false;
-      if (Math.abs(gesture.dy) + Math.abs(gesture.dx) > 36) {
-        callbacks.current.onDrop(callbacks.current.uuid, gesture.moveX, gesture.moveY);
-      }
-      Animated.spring(translation, { toValue: { x: 0, y: 0 }, useNativeDriver: true }).start();
+      const finish = async () => {
+        try {
+          if (Math.abs(gesture.dy) + Math.abs(gesture.dx) > 8) {
+            await callbacks.current.onDrop(callbacks.current.uuid, gesture.moveX, gesture.moveY);
+          }
+        } finally {
+          Animated.spring(translation, { toValue: { x: 0, y: 0 }, useNativeDriver: true }).start();
+        }
+      };
+      void finish();
     },
     onPanResponderTerminate: () => {
       armed.current = false;
@@ -46,7 +54,7 @@ export const NoteCard = memo(function NoteCard({ note, onOpen, onFlag, onMove, o
   const content = <View style={{ padding: theme.spacing[3], backgroundColor: image ? `${theme.colors.surface}E6` : undefined }}>
     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
       <Text variant="titleMedium" numberOfLines={2} style={{ color: ink, flex: 1 }}>{note.title || 'Untitled note'}</Text>
-      <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={
+      <View nativeID={`note-actions-${note.uuid}`}><Menu visible={menu} onDismiss={() => setMenu(false)} anchor={
         <IconButton size={18} icon="dots-vertical" iconColor={ink} accessibilityLabel={`Options for ${note.title || 'untitled note'}`} onPress={() => setMenu(true)} style={{ margin: 0 }} />
       }>
         <Menu.Item title={note.pinned ? 'Unpin note' : 'Pin note'} leadingIcon="pin-outline"
@@ -57,7 +65,7 @@ export const NoteCard = memo(function NoteCard({ note, onOpen, onFlag, onMove, o
           onPress={() => { setMenu(false); onMove(note.uuid, -1); }} />
         <Menu.Item title="Move note later" leadingIcon="arrow-down"
           onPress={() => { setMenu(false); onMove(note.uuid, 1); }} />
-      </Menu>
+      </Menu></View>
     </View>
     {note.pinned && <Text variant="labelSmall" style={{ color: ink }}>Pinned</Text>}
     {!!note.preview && <View style={{ marginTop: theme.spacing[2], overflow: 'hidden' }}>
@@ -66,14 +74,16 @@ export const NoteCard = memo(function NoteCard({ note, onOpen, onFlag, onMove, o
         <LinearGradient pointerEvents="none" colors={[`${color}00`, color]} style={styles.fade} />}
     </View>}
   </View>;
-  return <Animated.View {...responder.panHandlers}
-    style={{ margin: theme.spacing[1], transform: translation.getTranslateTransform() }}>
-    <View collapsable={false} ref={(view) => onRegister(note.uuid, view)}>
+  return <Animated.View {...(Platform.OS === 'web' ? {} : responder.panHandlers)}
+    style={{ width, margin: theme.spacing[1], transform: translation.getTranslateTransform() }}>
+     <View collapsable={false} ref={(view) => onRegister(note.uuid, view)}>
+    <WebNoteDrag onDrop={(x, y) => onDrop(note.uuid, x, y)}>
     <Card mode="outlined" onPress={() => { armed.current = false; onOpen(note.uuid); }}
       onLongPress={() => { armed.current = true; }} accessibilityLabel={`Open ${note.title || 'untitled note'}`}
       style={{ backgroundColor: color, overflow: 'hidden', borderRadius: theme.radii.large }}>
       {image ? <ImageBackground source={image}>{content}</ImageBackground> : content}
     </Card>
+    </WebNoteDrag>
     </View>
   </Animated.View>;
 });
