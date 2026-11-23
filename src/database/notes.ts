@@ -2,6 +2,15 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { NOTE_LIMITS, type Note, type NoteInput, type NotePreview } from '../models/note';
 import { escapeSearchQuery, noteBody, validateNote } from '../services/note-service';
 import { getDatabase } from './database';
+import { serializeWrite } from './write-queue';
+import { notifyNotesChanged } from '../services/note-events';
+import { mergeNotes } from '../cloud/sync-model';
+
+async function localWrite<T>(work: (db: SQLiteDatabase) => Promise<T>): Promise<T> {
+  const value = await serializeWrite(async () => work(await getDatabase()));
+  notifyNotesChanged();
+  return value;
+}
 
 interface NoteRow {
   uuid: string;
@@ -27,6 +36,7 @@ function rowToNote(row: NoteRow): Note {
 }
 
 export async function getNote(uuid: string, db?: SQLiteDatabase): Promise<Note | null> {
+  if (!db) return serializeWrite(async () => getNote(uuid, await getDatabase()));
   const database = db ?? (await getDatabase());
   const row = await database.getFirstAsync<NoteRow>(
     'SELECT * FROM notes WHERE uuid = ? AND deleted_at IS NULL', uuid,
@@ -37,6 +47,7 @@ export async function getNote(uuid: string, db?: SQLiteDatabase): Promise<Note |
 export async function getNotes(
   archived: boolean, search: string, offset = 0, db?: SQLiteDatabase,
 ): Promise<NotePreview[]> {
+  if (!db) return serializeWrite(async () => getNotes(archived, search, offset, await getDatabase()));
   const database = db ?? (await getDatabase());
   const pattern = `%${escapeSearchQuery(search)}%`;
   const rows = await database.getAllAsync<NoteRow>(
@@ -54,6 +65,7 @@ export async function getNotes(
 }
 
 export async function createNote(input: NoteInput, db?: SQLiteDatabase): Promise<string> {
+  if (!db) return localWrite((database) => createNote(input, database));
   const problem = validateNote(input);
   if (problem) throw new Error(problem);
   const database = db ?? (await getDatabase());
@@ -75,6 +87,7 @@ export async function createNote(input: NoteInput, db?: SQLiteDatabase): Promise
 }
 
 export async function updateNote(uuid: string, input: NoteInput, db?: SQLiteDatabase): Promise<void> {
+  if (!db) return localWrite((database) => updateNote(uuid, input, database));
   const problem = validateNote(input);
   if (problem) throw new Error(problem);
   const database = db ?? (await getDatabase());
@@ -86,8 +99,53 @@ export async function updateNote(uuid: string, input: NoteInput, db?: SQLiteData
   if (result.changes !== 1) throw new Error('The note no longer exists.');
 }
 
+/** An open editor must not overwrite changes downloaded since it was opened. */
+export async function saveNoteDraft(uuid: string, input: NoteInput, base: Note): Promise<void> {
+  const problem = validateNote(input);
+  if (problem) throw new Error(problem);
+  if (base.uuid !== uuid) throw new Error('The editor snapshot belongs to a different note.');
+  await localWrite(async (db) => {
+    await db.withTransactionAsync(async () => {
+      const current = await getNote(uuid, db);
+      if (!current) {
+        await createNote({ ...input, title: `${input.title.slice(0, 174)} (conflict copy)` }, db);
+        return;
+      }
+      const local = { ...base, ...input, body: noteBody(input), updatedAt: base.updatedAt, position: 0 };
+      const merged = mergeNotes({ ...base, position: 0 }, local, { ...current, position: 0 });
+      if (merged.conflict) {
+        await createNote({ ...input, title: `${input.title.slice(0, 174)} (conflict copy)` }, db);
+      }
+      await updateNote(uuid, merged.note, db);
+    });
+  });
+}
+
 export async function moveNote(uuid: string, target: string, after: boolean, db?: SQLiteDatabase): Promise<void> {
+  if (!db) return localWrite((database) => moveNote(uuid, target, after, database));
   const database = db ?? await getDatabase();
+  const comparison = after ? '>' : '<';
+  const direction = after ? 'ASC' : 'DESC';
+  const gap = await database.getFirstAsync<{ anchor: number; boundary: number }>(
+    `WITH target AS (SELECT position, pinned, archived FROM notes WHERE uuid = ? AND deleted_at IS NULL)
+     SELECT position AS anchor, COALESCE((
+       SELECT position FROM notes WHERE uuid <> ? AND deleted_at IS NULL
+       AND (pinned, archived) = (SELECT pinned, archived FROM target)
+       AND position ${comparison} (SELECT position FROM target)
+       ORDER BY position ${direction} LIMIT 1
+     ), position + ?) AS boundary FROM target
+     WHERE EXISTS (SELECT 1 FROM notes WHERE uuid = ? AND deleted_at IS NULL
+       AND (pinned, archived) = (target.pinned, target.archived)) AND ? <> ?`,
+    target, uuid, after ? 2 : -2, uuid, uuid, target,
+  );
+  if (!gap) throw new Error('Could not move note.');
+  const position = gap.anchor + (gap.boundary - gap.anchor) / 2;
+  if (Number.isFinite(position) && position !== gap.anchor && position !== gap.boundary) {
+    // Normal reorders write one row and queue one delta, not the entire notebook.
+    await database.runAsync('UPDATE notes SET position = ? WHERE uuid = ?', position, uuid);
+    return;
+  }
+  // Extremely dense floating-point positions are normalized only when needed.
   // One atomic statement: no partially persisted reorder, even if the process stops.
   const result = await database.runAsync(
     `WITH ranked AS MATERIALIZED (
@@ -107,6 +165,7 @@ export async function moveNote(uuid: string, target: string, after: boolean, db?
 }
 
 export async function deleteNote(uuid: string, db?: SQLiteDatabase): Promise<void> {
+  if (!db) return localWrite((database) => deleteNote(uuid, database));
   const database = db ?? await getDatabase();
   const now = new Date().toISOString();
   const result = await database.runAsync('UPDATE notes SET deleted_at = ?, updated_at = ? WHERE uuid = ? AND deleted_at IS NULL',
@@ -117,6 +176,7 @@ export async function deleteNote(uuid: string, db?: SQLiteDatabase): Promise<voi
 export async function setNoteFlag(
   uuid: string, flag: 'pinned' | 'archived', value: boolean, db?: SQLiteDatabase,
 ): Promise<void> {
+  if (!db) return localWrite((database) => setNoteFlag(uuid, flag, value, database));
   const database = db ?? (await getDatabase());
   const column = flag === 'pinned' ? 'pinned' : 'archived';
   const result = await database.runAsync(

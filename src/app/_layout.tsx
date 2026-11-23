@@ -5,9 +5,10 @@ import { StatusBar } from 'expo-status-bar';
 import { PaperProvider } from 'react-native-paper';
 import { useSystemTheme } from '../theme';
 import { PreferencesProvider } from '../theme/preferences';
+import { CloudProvider } from '../cloud/provider';
 
 export default function RootLayout() {
-  return <PreferencesProvider><AppLayout /></PreferencesProvider>;
+  return <PreferencesProvider><CloudProvider><AppLayout /></CloudProvider></PreferencesProvider>;
 }
 
 function AppLayout() {

@@ -1,0 +1,74 @@
+import { TextDecoder, TextEncoder } from 'node:util';
+import { fetch as expoFetch } from 'expo/fetch';
+import { cloudConfigured, cloudRequest, CloudHttpError } from '../../src/cloud/transport';
+import { SEED_CLOUD_ORIGIN } from '../../src/cloud/network-policy';
+
+jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
+const fetchMock = jest.mocked(expoFetch);
+const path = '/rest/v1/rpc/pomelo_sync_pull';
+function response(chunks: Uint8Array[], extra: Record<string, unknown> = {}) {
+  return {
+    ok: true, status: 200, url: `${SEED_CLOUD_ORIGIN}${path}`, redirected: false,
+    headers: { get: () => null },
+    body: { getReader: () => ({ read: async () => chunks.length
+      ? { done: false, value: chunks.shift()! } : { done: true }, releaseLock: jest.fn() }) },
+    ...extra,
+  } as unknown as Awaited<ReturnType<typeof expoFetch>>;
+}
+beforeEach(() => {
+  jest.useFakeTimers();
+  Object.assign(globalThis, { TextDecoder, TextEncoder });
+  fetchMock.mockReset();
+  process.env.EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY = 'sb_publishable_abcdefghijklmnopqrstuvwxyz';
+});
+afterEach(() => { delete process.env.EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY; jest.useRealTimers(); });
+const request = (consent = true, signal = new AbortController().signal) => cloudRequest(path, { p_cursor: 0 }, 'test-user-token', signal, consent);
+it('never starts HTTP without consent or after cancellation', async () => {
+  await expect(request(false)).rejects.toThrow('disabled');
+  const controller = new AbortController();
+  controller.abort();
+  await expect(request(true, controller.signal)).rejects.toThrow('stopped');
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+it('rejects service/secret keys and an unconfigured build', async () => {
+  for (const value of ['', 'sb_secret_abcdefghijklmnopqrstuvwxyz', 'eyJ.service.role', 'sb_publishable_REPLACE_ME']) {
+    process.env.EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY = value;
+    expect(cloudConfigured()).toBe(false);
+    await expect(request()).rejects.toThrow('not configured');
+  }
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+it('uses bounded streaming, fixed schema, no cookies, and no redirects', async () => {
+  const encoded = new TextEncoder().encode('{"value":"🍊"}');
+  fetchMock.mockResolvedValue(response([encoded.slice(0, 13), encoded.slice(13)]));
+  expect(await request()).toEqual({ value: '🍊' });
+  expect(fetchMock).toHaveBeenCalledWith(`${SEED_CLOUD_ORIGIN}${path}`, expect.objectContaining({
+    method: 'POST', redirect: 'error', credentials: 'omit',
+    headers: expect.objectContaining({ Authorization: 'Bearer test-user-token', 'Content-Profile': 'pomelo' }),
+    body: '{"p_cursor":0}',
+  }));
+  expect(fetchMock.mock.calls[0][0]).not.toContain('test-user-token');
+});
+it('aborts oversized responses even if content-length is absent or dishonest', async () => {
+  fetchMock.mockResolvedValue(response([new Uint8Array(1_500_000), new Uint8Array(600_000)]));
+  await expect(request()).rejects.toThrow('exceeds limit');
+  expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+});
+it('fails closed for redirects and non-streaming responses', async () => {
+  fetchMock.mockResolvedValueOnce(response([], { redirected: true }));
+  await expect(request()).rejects.toThrow('redirect');
+  fetchMock.mockResolvedValueOnce(response([], { body: null }));
+  await expect(request()).rejects.toThrow('streaming');
+});
+it('does not expose an HTTP error payload', async () => {
+  fetchMock.mockResolvedValue(response([], { ok: false, status: 401 }));
+  await expect(request()).rejects.toEqual(new CloudHttpError(401));
+});
+it('cancels requests after the bounded timeout', async () => {
+  fetchMock.mockImplementation((_url, options) => new Promise((_resolve, reject) => {
+    options?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+  }));
+  const result = expect(request()).rejects.toThrow('aborted');
+  await jest.advanceTimersByTimeAsync(15_000);
+  await result;
+});

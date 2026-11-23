@@ -27,7 +27,7 @@
       "photosPermission": false,
       "cameraPermission": false,
       "microphonePermission": false
-    }], "./plugins/with-private-image-picker"],
+    }], "./plugins/with-private-image-picker", "expo-secure-store"],
     "updates": { "enabled": false },
     "experiments": { "typedRoutes": true }
   }

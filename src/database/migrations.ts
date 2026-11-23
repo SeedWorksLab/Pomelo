@@ -35,4 +35,33 @@ export const MIGRATIONS = [
         WHERE deleted_at IS NULL;
     `,
   },
+  {
+    id: 3,
+    description: 'Durable incremental sync journal and account-scoped remote shadows',
+    sql: `
+      CREATE TABLE cloud_state (
+        id INTEGER PRIMARY KEY CHECK(id = 1),
+        owner TEXT,
+        enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0, 1)),
+        cursor INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT INTO cloud_state(id) VALUES (1);
+      CREATE TABLE note_sync (
+        uuid TEXT PRIMARY KEY REFERENCES notes(uuid),
+        version INTEGER NOT NULL DEFAULT 1,
+        synced_version INTEGER NOT NULL DEFAULT 0,
+        remote_revision INTEGER NOT NULL DEFAULT 0,
+        base_json TEXT
+      );
+      INSERT INTO note_sync(uuid) SELECT uuid FROM notes;
+      CREATE INDEX note_sync_pending ON note_sync(uuid)
+        WHERE version > synced_version;
+      CREATE TRIGGER notes_sync_insert AFTER INSERT ON notes BEGIN
+        INSERT INTO note_sync(uuid) VALUES (NEW.uuid);
+      END;
+      CREATE TRIGGER notes_sync_update AFTER UPDATE ON notes BEGIN
+        UPDATE note_sync SET version = version + 1 WHERE uuid = NEW.uuid;
+      END;
+    `,
+  },
 ] as const;

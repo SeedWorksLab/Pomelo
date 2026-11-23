@@ -1,0 +1,271 @@
+import { applyRemotePage, bindCloudOwner, getCloudState, getPendingNotes, setCloudEnabled } from '../database/cloud-sync';
+import { notifyNotesChanged } from '../services/note-events';
+import { CloudHttpError, CloudResponseLimitError, cloudRequest } from './transport';
+import { isRecord, parseRemoteNote, UUID } from './validation';
+import { readRefreshToken, removeRefreshToken, storeRefreshToken } from './session-storage';
+import type { PendingNote, RemoteNote } from './sync-model';
+
+interface Session { accessToken: string; refreshToken: string; owner: string; expiresAt: number }
+export interface CloudStatus {
+  signedIn: boolean; busy: boolean; username: string; picture: string | null;
+  message: string; error: string; lastSyncedAt: string | null;
+  continuing: boolean;
+}
+const initial: CloudStatus = {
+  signedIn: false, busy: false, username: '', picture: null,
+  message: 'Cloud sync is off. Notes are saved locally.', error: '', lastSyncedAt: null,
+  continuing: false,
+};
+
+function parseSession(value: unknown): Session {
+  if (!isRecord(value) || !isRecord(value.user) || typeof value.user.id !== 'string' || !UUID.test(value.user.id)
+    || typeof value.access_token !== 'string' || !value.access_token || value.access_token.length > 16_000 || /[\r\n]/.test(value.access_token)
+    || typeof value.refresh_token !== 'string' || !value.refresh_token || value.refresh_token.length > 1800 || /[\r\n]/.test(value.refresh_token)
+    || typeof value.expires_in !== 'number' || !Number.isFinite(value.expires_in) || value.expires_in < 1 || value.expires_in > 86_400) {
+    throw new Error('Invalid Seed account session.');
+  }
+  return {
+    accessToken: value.access_token, refreshToken: value.refresh_token, owner: value.user.id,
+    expiresAt: Date.now() + value.expires_in * 1000,
+  };
+}
+
+export class SeedCloudClient {
+  private status: CloudStatus = { ...initial };
+  private listeners = new Set<() => void>();
+  private controller = new AbortController();
+  private session: Session | null = null;
+  private consent = false;
+  private generation = 0;
+  private running: Promise<void> | null = null;
+  private authenticating = false;
+  private again = false;
+  private refreshRunning: Promise<void> | null = null;
+  private profileAt = 0;
+  private profileRunning: Promise<void> | null = null;
+  private restorationDisabled = false;
+  private signingOut = false;
+  private pushLimit = 16;
+  readonly getSnapshot = () => this.status;
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+  private update(change: Partial<CloudStatus>) {
+    this.status = { ...this.status, ...change };
+    for (const listener of this.listeners) listener();
+  }
+  private active(generation: number) { return this.consent && this.generation === generation; }
+  private request(path: string, body: unknown, token: string | null = this.session?.accessToken ?? null) {
+    return cloudRequest(path, body, token, this.controller.signal, this.consent);
+  }
+  async restore(): Promise<void> {
+    if (this.restorationDisabled || !(await getCloudState()).enabled) return;
+    const token = await readRefreshToken();
+    if (!token || this.restorationDisabled || this.authenticating || this.session) return;
+    await this.authenticate({ refresh_token: token }, 'refresh_token');
+  }
+  async signIn(email: string, password: string, consent: boolean): Promise<void> {
+    if (!consent) throw new Error('Enable Seed Cloud only after reviewing the upload notice.');
+    if (!email.trim() || !password) throw new Error('Enter your Seed account email and password.');
+    this.restorationDisabled = false;
+    await this.authenticate({ email: email.trim(), password }, 'password');
+  }
+  private async authenticate(body: unknown, grant: string) {
+    if (this.authenticating || this.signingOut || this.session) return;
+    this.authenticating = true;
+    this.consent = true;
+    this.controller = new AbortController();
+    const generation = ++this.generation;
+    this.update({ busy: true, error: '', message: 'Signing in to Seed Cloud…' });
+    try {
+      const next = parseSession(await this.request(`/auth/v1/token?grant_type=${grant}`, body, null));
+      if (!this.active(generation)) return;
+      await bindCloudOwner(next.owner);
+      if (!this.active(generation)) return;
+      await storeRefreshToken(next.refreshToken);
+      if (!this.active(generation)) { await removeRefreshToken(); return; }
+      await setCloudEnabled(true);
+      if (!this.active(generation)) { await setCloudEnabled(false); await removeRefreshToken(); return; }
+      this.session = next;
+      this.update({ signedIn: true, username: 'Seed account', message: 'Signed in. Syncing local notes…' });
+      // Profile latency is independent of notebook size; never block note sync.
+      void this.loadProfile().catch(() => undefined);
+    } catch (error) {
+      if (!this.active(generation)) return;
+      this.consent = false;
+      if (error instanceof CloudHttpError && [400, 401, 403].includes(error.status)) await removeRefreshToken();
+      this.update({ error: error instanceof CloudHttpError ? 'Seed sign-in failed. Check your credentials or sign in again.' :
+        error instanceof Error ? error.message : 'Could not sign in.', message: 'Your local notes have not been removed.' });
+    } finally {
+      this.authenticating = false;
+      if (this.generation === generation) this.update({ busy: false });
+    }
+    if (this.session) await this.sync();
+  }
+  private async refresh() {
+    if (this.refreshRunning) return this.refreshRunning;
+    const session = this.session;
+    if (!session) throw new Error('Sign in to Seed Cloud again.');
+    const generation = this.generation;
+    this.refreshRunning = (async () => {
+      const next = parseSession(await this.request('/auth/v1/token?grant_type=refresh_token', { refresh_token: session.refreshToken }, null));
+      if (!this.active(generation)) throw new Error('Cloud access stopped.');
+      if (next.owner !== session.owner) throw new Error('Seed account changed unexpectedly.');
+      await storeRefreshToken(next.refreshToken);
+      if (!this.active(generation)) { await removeRefreshToken(); throw new Error('Cloud access stopped.'); }
+      this.session = next;
+    })().finally(() => { this.refreshRunning = null; });
+    return this.refreshRunning;
+  }
+  private async authorized(path: string, body: unknown): Promise<unknown> {
+    if (!this.session) throw new Error('Sign in to Seed Cloud again.');
+    if (this.session.expiresAt < Date.now() + 60_000) await this.refresh();
+    try { return await this.request(path, body); }
+    catch (error) {
+      if (!(error instanceof CloudHttpError) || error.status !== 401) throw error;
+      await this.refresh();
+      return this.request(path, body);
+    }
+  }
+  private loadProfile(): Promise<void> {
+    if (this.profileRunning) return this.profileRunning;
+    this.profileRunning = this.readProfile().finally(() => { this.profileRunning = null; });
+    return this.profileRunning;
+  }
+  private async readProfile() {
+    const generation = this.generation;
+    const value = await this.authorized('/rest/v1/rpc/pomelo_profile', {});
+    if (!isRecord(value) || (value.username !== null && (typeof value.username !== 'string' || value.username.length > 200))
+      || (value.picture !== null && (typeof value.picture !== 'string' || value.picture.length > 349_550
+        || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value.picture)))) {
+      throw new Error('Invalid Seed profile.');
+    }
+    if (!this.active(generation)) return;
+    this.update({ username: typeof value.username === 'string' && value.username ? value.username : 'Seed account', picture: value.picture as string | null });
+    this.profileAt = Date.now();
+  }
+  sync(): Promise<void> {
+    if (!this.session || !this.consent) return Promise.resolve();
+    if (this.running) { this.again = true; return this.running; }
+    const generation = this.generation;
+    const owner = this.session.owner;
+    const allowed = () => this.active(generation);
+    this.update({ busy: true, continuing: false, error: '', message: 'Syncing… Local saves remain available.' });
+    this.running = (async () => {
+      // Bound one run so a large notebook cannot monopolize the JS thread.
+      for (let round = 0; round < 64 && allowed(); round++) {
+        this.again = false;
+        const pending = (await getPendingNotes()).slice(0, this.pushLimit);
+        if (pending.length) {
+          let value: unknown;
+          try {
+            value = await this.authorized('/rest/v1/rpc/pomelo_sync_push', {
+              p_changes: pending.map((entry) => ({ expected_revision: entry.baseRevision, note: entry.note })),
+            });
+          } catch (error) {
+            // Many large competing remote versions can exceed a bounded response
+            // even when the outgoing batch is tiny. Retry smaller, idempotently.
+            if (error instanceof CloudResponseLimitError && this.pushLimit > 1) {
+              this.pushLimit = Math.max(1, Math.floor(this.pushLimit / 2));
+              continue;
+            }
+            throw error;
+          }
+          if (!Array.isArray(value) || value.length !== pending.length) throw new Error('Invalid sync acknowledgement.');
+          const seen = new Set<string>();
+          const acknowledged: PendingNote[] = [];
+          const records: RemoteNote[] = [];
+          for (const entry of value as unknown[]) {
+            if (!isRecord(entry) || typeof entry.accepted !== 'boolean') throw new Error('Invalid sync acknowledgement.');
+            const acceptedSent = entry.accepted ? pending.find((p) => p.note.uuid === entry.uuid) : undefined;
+            const record = entry.accepted
+              ? parseRemoteNote({ revision: entry.revision, note: acceptedSent?.note })
+              : parseRemoteNote(entry.record);
+            const sent = pending.find((p) => p.note.uuid === record.note.uuid);
+            if (!sent || seen.has(record.note.uuid)
+              || record.revision < sent.baseRevision
+              || (!entry.accepted && record.revision <= sent.baseRevision)) throw new Error('Unexpected sync acknowledgement.');
+            seen.add(record.note.uuid);
+            records.push(record);
+            if (entry.accepted) acknowledged.push(sent);
+          }
+          if (!allowed()) return;
+          // One durable transaction and one list invalidation per batch, not per note.
+          if (await applyRemotePage(owner, records, undefined, acknowledged, allowed)) notifyNotesChanged('cloud');
+        }
+        if (!allowed()) return;
+        const state = await getCloudState();
+        const page = await this.authorized('/rest/v1/rpc/pomelo_sync_pull', { p_cursor: state.cursor });
+        if (!isRecord(page) || !Array.isArray(page.records) || page.records.length > 16
+          || !Number.isSafeInteger(page.cursor) || Number(page.cursor) < state.cursor || typeof page.more !== 'boolean') {
+          throw new Error('Invalid sync page.');
+        }
+        const records: RemoteNote[] = page.records.map(parseRemoteNote);
+        const ids = new Set<string>();
+        let previous = state.cursor;
+        for (const record of records) {
+          if (record.revision <= previous || record.revision > Number(page.cursor) || ids.has(record.note.uuid)) throw new Error('Invalid sync ordering.');
+          ids.add(record.note.uuid);
+          previous = record.revision;
+        }
+        if (page.more && (!records.length || Number(page.cursor) <= state.cursor)) throw new Error('Invalid sync cursor.');
+        if (!allowed()) return;
+        if (await applyRemotePage(owner, records, Number(page.cursor), [], allowed)) notifyNotesChanged('cloud');
+        if (!page.more && !this.again && !(await getPendingNotes()).length) {
+          if (Date.now() - this.profileAt > 300_000) await this.loadProfile();
+          if (this.again) continue;
+          this.pushLimit = 16;
+          if (allowed()) this.update({ lastSyncedAt: new Date().toISOString(), message: 'Synced with Seed Cloud.' });
+          return;
+        }
+      }
+      if (allowed()) this.update({ continuing: true, message: 'Sync is continuing in the next pass. All saved edits are safe locally.' });
+    })().catch((error: unknown) => {
+      if (!allowed()) return;
+      this.update({
+        error: error instanceof CloudHttpError && [400, 401, 403].includes(error.status)
+          ? 'Seed Cloud access failed. You may need to sign out and sign in again.'
+          : 'Could not sync. Local edits are safe and queued; retrying while the app is open.',
+        message: 'Local saving is still available.',
+      });
+    }).finally(() => {
+      this.running = null;
+      if (allowed()) this.update({ busy: false });
+    });
+    return this.running;
+  }
+  async signOut(): Promise<void> {
+    if (this.signingOut) return;
+    this.signingOut = true;
+    // Disable first, before any await. Abort both transport and pending DB application.
+    const token = this.session?.accessToken;
+    this.consent = false;
+    this.restorationDisabled = true;
+    ++this.generation;
+    this.controller.abort();
+    this.session = null;
+    this.profileAt = 0;
+    this.update({ ...initial, busy: true, message: 'Signing out. Local notes and unsynced edits are retained.' });
+    try {
+      await setCloudEnabled(false);
+      // Finish an aborted refresh before erasing its credential and permitting a
+      // new sign-in, so a late keychain write cannot replace the new session.
+      await this.refreshRunning?.catch(() => undefined);
+      await removeRefreshToken();
+    }
+    catch {
+      this.signingOut = false;
+      this.update({ busy: false, error: 'Could not erase the saved session. Retry sign-out before closing the app.' });
+      return;
+    }
+    // User-initiated revocation only; this cannot upload notes or follow redirects.
+    if (token) {
+      const controller = new AbortController();
+      try { await cloudRequest('/auth/v1/logout?scope=local', {}, token, controller.signal, true); }
+      catch { this.update({ error: 'Signed out locally. Server revocation could not be confirmed; local notes are retained.' }); }
+    }
+    this.signingOut = false;
+    this.update({ busy: false, message: 'Signed out. Local notes and unsynced edits are retained.' });
+  }
+}

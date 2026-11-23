@@ -5,9 +5,11 @@ describe('Seed Cloud boundary', () => {
     expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/rest/v1/notes`, false)).toThrow();
   });
 
-  it('permits only reserved Seed endpoints with consent', () => {
-    expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/rest/v1/notes`, true)).not.toThrow();
-    expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/auth/v1/token`, true)).not.toThrow();
+  it('permits only implemented Seed endpoints with consent', () => {
+    expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/rest/v1/rpc/pomelo_sync_push`, true)).not.toThrow();
+    expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/auth/v1/token?grant_type=password`, true)).not.toThrow();
+    expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/auth/v1/token?grant_type=refresh_token`, true)).not.toThrow();
+    expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/auth/v1/logout?scope=local`, true)).not.toThrow();
   });
 
   it.each([
@@ -20,6 +22,13 @@ describe('Seed Cloud boundary', () => {
     `${SEED_CLOUD_ORIGIN}/rest/v1/notes#fragment`,
     `${SEED_CLOUD_ORIGIN}/storage/v1/object/secret`,
     `${SEED_CLOUD_ORIGIN}/functions/v1/arbitrary`,
+    `${SEED_CLOUD_ORIGIN}/rest/v1/notes`,
+    `${SEED_CLOUD_ORIGIN}/rest/v1/rpc/pomelo_sync_pull?user_id=someone`,
+    `${SEED_CLOUD_ORIGIN}/auth/v1/token?grant_type=password&redirect=https://example.com`,
+    `${SEED_CLOUD_ORIGIN}/auth/v1/logout?scope=global`,
+    `${SEED_CLOUD_ORIGIN}/auth/v1/logout`,
+    `${SEED_CLOUD_ORIGIN}/auth/v1/token`,
+    `${SEED_CLOUD_ORIGIN}/auth/v1/user`,
     'file:///rest/v1/notes',
     'not a URL',
   ])('rejects %s', (url) => {

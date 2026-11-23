@@ -17,7 +17,9 @@ requirement. Future playful features must not compromise speed or privacy.
 - Persistent theme/preview preferences, pastel backgrounds and local images.
 - Supplied Pomelo logo/icon and README banner.
 
-No account, sync, sharing, cross-app import/export, note attachments,
+The next-release client adds optional Seed account sign-in, foreground incremental
+sync and sidebar profiles; it requires a separately deployed Pomelo backend.
+See `docs/seed-cloud.md`. No sharing, cross-app import/export, note attachments,
 labels, reminders or encryption layer is shipped in this release.
 Do not display nonfunctional controls advertising these capabilities.
 
@@ -32,16 +34,18 @@ Do not display nonfunctional controls advertising these capabilities.
 5. Note content is inert text: no WebView, embedded remote media, URL fetching,
    script execution or link unfurling.
 
-## SeedWorks roadmap (not implemented)
+## SeedWorks Cloud
 
 Seed Cloud uses the shared Seed account and an isolated `pomelo` schema in the
 central Supabase project. Users must explicitly enable cloud access. Shared Auth
 does not authorize sharing data with other apps.
 
-Before sync: design encrypted-content handling and recovery, secure session
-storage, per-user RLS, outbox/tombstones, deterministic conflict handling,
-pagination, retries, deletion and a migration/restore strategy. Never substitute
-last-write-wins silently for a user's conflicting note.
+The sync client uses secure native session storage, a durable local journal,
+tombstones, bounded incremental pages/retries and three-way merging with conflict
+copies, not silent last-write-wins. Cloud content is plaintext, not E2EE;
+explicit upload consent discloses this. Backend RLS/RPC SQL and restore/release
+requirements are documented in the cloud handoff. Backend rollout and device/
+staging verification remain prerequisites; no hosted resources are deployed here.
 
 Before cross-app exchange: agree versioned, validated, size-bounded contracts,
 explicit consent and provenance with the receiving app. Start with user-selected

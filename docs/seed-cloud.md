@@ -1,23 +1,117 @@
-# Seed Cloud implementation gate
+# Seed Cloud sync
 
-This repository does not connect to or modify Seed Cloud yet.
+## Availability and setup
 
-The shared ecosystem contract lives in `../Supabase/README.md`. Before enabling:
+The Pomelo client is implemented, but this change does **not** provision or deploy
+Seed Cloud. Backend SQL and rollout requirements are in
+[`release-plans/seed-cloud-backend.md`](../release-plans/seed-cloud-backend.md).
+Move that SQL into the central Supabase repository in a separately authorized
+backend task, test it, expose the `pomelo` schema, and deploy before enabling the
+client in a release.
 
-- Register `pomelo` in `public.seed_apps`; create/expose the isolated `pomelo`
-  schema through the central repository. Never add remote migrations here.
-- Use the shared Seed Auth users. Protect every exposed note row with per-user
-  RLS; test unauthenticated access and access across two different accounts.
-- Define encryption, key custody/recovery, secure credential persistence and
-  deletion/export behavior. No service-role keys in clients.
-- Add explicit opt-in and a real disabled state, plus tested network transport
-  enforcing the policy. Extend allowed paths deliberately as Auth/sync contracts
-  are finalized; do not weaken the origin boundary.
-- Implement durable outbox, soft-delete propagation, bounded batch sync,
-  conflict preservation and recovery from interrupted requests.
-- Make disabling cloud stop requests/token refresh immediately; keep local notes.
-- Do not call `seed_report_app_usage` or other platform reporting automatically.
-- Cross-app integration must use explicit permissioned APIs/functions, not
-  direct table reads across schemas. Shared account is not shared consent.
+Set `EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY` from `.env.example` and rebuild.
+Only `sb_publishable_…` keys are accepted. This is a public API identifier, never
+a service key or account token. The HTTPS project origin is hardcoded and cannot
+be configured to another server. Rebuild native apps after installing
+`expo-secure-store`; an old installed development binary lacks this module.
 
-No publishable key or user credential is needed to develop the offline app.
+Settings provides explicit upload consent and Seed email/password sign-in using
+the existing shared Seed Auth project. No third-party identity provider, account
+creation, password recovery, OAuth registration, usage reporting or sharing is
+implemented. Manage the account separately in the Seed account portal.
+
+## Persistence and safety
+
+- SQLite remains authoritative. A migration installs insert/update triggers and
+  journals existing notes, including tombstones. A successful local save does
+  not depend on network or authentication.
+- The first successful account binding is permanent for this device notebook.
+  Another account is refused, even after sign-out. Account switching with separate
+  notebooks/export is future work; no destructive reset control is provided.
+- Native refresh tokens use SecureStore, with device-only/unlocked keychain
+  accessibility. Access tokens stay in memory; passwords are not persisted.
+  Browser tokens are memory-only. Consent and the account binding live in SQLite,
+  not credentials. Browser reloads require sign-in.
+- Opt-out immediately cancels requests and prevents application of late responses.
+  It durably disables restoration before deleting the saved refresh token.
+  Sign-out attempts local-session server revocation, but warns if offline.
+  Revocation does not invalidate an already-issued access JWT before its expiry.
+- Failed/aborted requests never acknowledge local versions. A newer local save
+  during a request is reconciled against the sent snapshot, not marked synced.
+- Cursor advancement, remote shadows, note updates and conflict copies commit
+  in one SQLite transaction. App readers and writers share a queue, including web,
+  where Expo's exclusive transaction API is unavailable. Neither outgoing
+  snapshots nor the UI can read an uncommitted draft/download.
+- No at-rest encryption or end-to-end encryption is supplied. Seed Cloud can
+  access synced plaintext; this is disclosed before upload. Existing server-side
+  storage/backup protections are not an E2EE claim.
+
+## Merge behavior
+
+Three-way merging uses the last acknowledged remote shadow. Device clocks never
+select a winning text edit.
+
+- Different scalar fields merge independently.
+- Checklist entries merge by stable item ID. Independent additions are unioned.
+  Text and completion merge independently within each item. Removal of an
+  unchanged item wins; removal versus modification retains the modified item
+  and a conflict copy. Concurrent ordering changes prefer remote order, then add
+  missing local entries deterministically.
+- Competing title/text/item-text changes retain the remote value in the main note
+  and preserve the entire local version in a new, visible “(conflict copy)” note.
+- Delete versus edit retains a tombstone and recovers the live edit as a copy.
+  Both-deleted versions do not resurrect notes.
+- If a checklist union exceeds limits, both complete versions are preserved
+  separately rather than truncating content.
+- The editor also merges against its opened snapshot when saving, so a remote
+  download cannot be silently overwritten by an old open editor.
+
+These rules are a conservative foundation, **not a collaborative text CRDT**.
+Sharing needs separate authorization/membership/revocation design and likely
+operation-level collaborative editing. It is not enabled by this release.
+
+## Efficiency
+
+Only dirty notes are pushed. Writes are coalesced for 150 ms after a successful
+local save, with single-flight foreground sync. Each batch/page contains at most
+16 notes and is size-bounded. The backend indexes `(owner, revision)` and keeps a
+per-account monotonic head locked through commit; different owners do not share
+a global lock. Compare-and-swap conflicts return current remote records.
+Identical retries do not allocate revisions. Successful pushes return compact
+UUID/revision acknowledgements instead of echoing note content. If many large
+conflicting remote notes exceed a response limit, the client retries smaller
+batches down to one note rather than getting stuck on the same oversized batch.
+
+The app polls every 15 seconds while foregrounded to discover other-device edits.
+Failures back off to 60 seconds; returning to foreground or saving tries sooner.
+No full notebook scan, WebSocket, background service, or platform sync scheduler
+is used. A run is bounded to 64 rounds before yielding briefly (150 ms) and
+continuing, rather than waiting a full polling interval for a large notebook.
+This is not a measured latency/throughput guarantee; benchmark on real notebooks
+and Android devices before making performance claims.
+
+Synced fields: UUID, title, text, checklist IDs/text/completion/order, note kind,
+pin/archive/deletion state, timestamps, note order and built-in background choice.
+Imported images stay local; filesystem/blob URIs are never sent. A local image
+is not erased merely because the remote portable background is `default`.
+Theme/preview preferences stay device-local.
+
+Username and the own-account processed PNG are fetched through a dedicated,
+bounded Pomelo profile RPC, independently of initial notebook upload. No remote
+avatar URL is rendered. Profile reads refresh at most every five minutes during
+successful foreground sync.
+
+## Required verification before release
+
+Run `npm run check` and `npm run export:web`. Backend acceptance cases are in the
+handoff. Exercise Android and actual PostgREST in staging, including two devices,
+offline edits, expired sessions, process death/restart during push/pull, dropped
+acknowledgements, rapid local saves, sign-out during requests, conflict copies,
+large notebooks and profile changes. Inspect release traffic for origin/redirect
+and cookie enforcement. Test SQLite browser persistence separately with COOP/COEP.
+
+Do not prune tombstones or remote shadows without a designed restore/retention
+protocol. A server restore that regresses revisions fails closed; manual recovery
+is required. Account deletion deletes server rows; local notes are not wiped or
+remotely erased. Sync is not a substitute for independent backups, and no system
+can promise zero loss under device/storage destruction.

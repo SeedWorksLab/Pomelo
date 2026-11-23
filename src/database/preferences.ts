@@ -1,10 +1,12 @@
 import { getDatabase } from './database';
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { serializeWrite } from './write-queue';
 
 export interface Preferences { mode: 'system' | 'light' | 'dark'; cutoff: number }
 export const defaultPreferences: Preferences = { mode: 'system', cutoff: 5 };
 
 export async function loadPreferences(db?: SQLiteDatabase): Promise<Preferences> {
+  if (!db) return serializeWrite(async () => loadPreferences(await getDatabase()));
   const database = db ?? await getDatabase();
   const row = await database.getFirstAsync<{ value: string }>('SELECT value FROM preferences WHERE key = ?', 'appearance');
   if (!row) return defaultPreferences;
@@ -16,6 +18,7 @@ export async function loadPreferences(db?: SQLiteDatabase): Promise<Preferences>
 }
 
 export async function savePreferences(value: Preferences, db?: SQLiteDatabase): Promise<void> {
+  if (!db) return serializeWrite(async () => savePreferences(value, await getDatabase()));
   if (!['system', 'light', 'dark'].includes(value.mode) || ![3, 5, 8].includes(value.cutoff)) {
     throw new Error('Invalid appearance settings.');
   }

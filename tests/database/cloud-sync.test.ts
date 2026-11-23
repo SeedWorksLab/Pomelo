@@ -1,0 +1,181 @@
+import { DatabaseSync } from 'node:sqlite';
+import type { SQLiteDatabase } from 'expo-sqlite';
+import { MIGRATIONS } from '../../src/database/migrations';
+import { getDatabase } from '../../src/database/database';
+import { applyRemotePage, bindCloudOwner, getCloudState, getPendingNotes } from '../../src/database/cloud-sync';
+import { createNote, deleteNote, getNote, moveNote, saveNoteDraft, setNoteFlag, updateNote } from '../../src/database/notes';
+
+jest.mock('../../src/database/database', () => ({ getDatabase: jest.fn() }));
+const owner = '928d18a6-39fa-4e21-a2ab-071d493a6729';
+let sqlite: DatabaseSync;
+let db: SQLiteDatabase;
+beforeEach(() => {
+  jest.useFakeTimers({ now: new Date('2026-11-23T12:00:00.000Z') });
+  sqlite = new DatabaseSync(':memory:');
+  for (const migration of MIGRATIONS) sqlite.exec(migration.sql);
+  db = {
+    getFirstAsync: async (sql: string, ...params: (string | number | null)[]) => sqlite.prepare(sql).get(...params) ?? null,
+    getAllAsync: async (sql: string, ...params: (string | number | null)[]) => sqlite.prepare(sql).all(...params),
+    runAsync: async (sql: string, ...params: (string | number | null)[]) => sqlite.prepare(sql).run(...params),
+    withTransactionAsync: async (work: () => Promise<void>) => {
+      sqlite.exec('BEGIN');
+      try { await work(); sqlite.exec('COMMIT'); }
+      catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+    },
+  } as unknown as SQLiteDatabase;
+  jest.mocked(getDatabase).mockResolvedValue(db);
+});
+afterEach(() => { sqlite.close(); jest.useRealTimers(); });
+
+async function seed() {
+  await bindCloudOwner(owner);
+  const uuid = await createNote({ title: 'Original', body: 'Text' });
+  const [pending] = await getPendingNotes();
+  await applyRemotePage(owner, [{ revision: 1, note: pending.note }], 1, [pending]);
+  expect(await getPendingNotes()).toEqual([]);
+  return { uuid, note: pending.note };
+}
+it('journals initial notes and every mutation, including reorder and tombstones', async () => {
+  const { uuid } = await seed();
+  const second = await createNote({ title: 'Second', body: 'body' });
+  await setNoteFlag(uuid, 'pinned', true);
+  await setNoteFlag(uuid, 'archived', true);
+  let pending = await getPendingNotes();
+  expect(pending.find((p) => p.note.uuid === uuid)?.note).toMatchObject({ pinned: true, archived: true });
+  await setNoteFlag(uuid, 'pinned', false);
+  await setNoteFlag(uuid, 'archived', false);
+  await moveNote(uuid, second, false);
+  await deleteNote(second);
+  pending = await getPendingNotes();
+  expect(pending).toHaveLength(2);
+  expect(pending.find((p) => p.note.uuid === second)?.note.deletedAt).not.toBeNull();
+});
+it('queues only one changed note for an ordinary reorder, not the whole notebook', async () => {
+  const { uuid } = await seed();
+  let target = '';
+  for (let index = 0; index < 50; index++) target = await createNote({ title: `Note ${index}`, body: '' });
+  sqlite.exec('UPDATE note_sync SET synced_version = version');
+  await moveNote(uuid, target, false);
+  expect((await getPendingNotes()).map((entry) => entry.note.uuid)).toEqual([uuid]);
+});
+it('uses the partial dirty index rather than scanning the notebook for outgoing work', async () => {
+  await seed();
+  const query = jest.spyOn(db, 'getAllAsync');
+  await getPendingNotes();
+  const sql = query.mock.calls[0][0] as string;
+  const plan = sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[];
+  expect(plan.some((row) => row.detail.includes('USING INDEX note_sync_pending'))).toBe(true);
+  expect(plan.some((row) => /SCAN n\b/.test(row.detail))).toBe(false);
+});
+it('never marks edits made during a request as uploaded', async () => {
+  await bindCloudOwner(owner);
+  const uuid = await createNote({ title: 'Original', body: 'first save' });
+  const [sent] = await getPendingNotes();
+  await updateNote(uuid, { title: 'Original', body: 'saved while request was in flight' });
+  await applyRemotePage(owner, [{ revision: 1, note: sent.note }], undefined, [sent]);
+  expect(await getNote(uuid)).toMatchObject({ body: 'saved while request was in flight' });
+  const [next] = await getPendingNotes();
+  expect(next).toMatchObject({ baseRevision: 1, note: { body: 'saved while request was in flight' } });
+  await applyRemotePage(owner, [{ revision: 2, note: next.note }], undefined, [next]);
+  expect(await getPendingNotes()).toEqual([]);
+});
+it('acknowledges identical retries without creating dirty loops', async () => {
+  const { uuid, note } = await seed();
+  await updateNote(uuid, note);
+  const [sent] = await getPendingNotes();
+  await applyRemotePage(owner, [{ revision: 2, note: sent.note }], undefined, [sent]);
+  await db.runAsync('UPDATE notes SET title = title WHERE uuid = ?', uuid);
+  const [again] = await getPendingNotes();
+  // Same cloud payload but a new local journal version.
+  await applyRemotePage(owner, [{ revision: 2, note: again.note }], undefined, [again]);
+  expect(await getPendingNotes()).toEqual([]);
+});
+it('retains both versions and queues a conflict copy for upload on CAS rejection', async () => {
+  const { uuid, note } = await seed();
+  await updateNote(uuid, { title: 'Original', body: 'offline local text' });
+  const remote = { ...note, body: 'other device text' };
+  await applyRemotePage(owner, [{ revision: 2, note: remote }]);
+  expect(await getNote(uuid)).toMatchObject({ body: 'other device text' });
+  const pending = await getPendingNotes();
+  expect(pending).toHaveLength(1);
+  expect(pending[0].note).toMatchObject({ title: 'Original (conflict copy)', body: 'offline local text' });
+  expect(pending[0].note.uuid).not.toBe(uuid);
+  // Replay must not create another copy.
+  await applyRemotePage(owner, [{ revision: 2, note: remote }], 2);
+  expect(await getPendingNotes()).toHaveLength(1);
+});
+it('keeps cursor and content unchanged when applying a page rolls back', async () => {
+  const { uuid, note } = await seed();
+  const original = db.runAsync.bind(db);
+  jest.spyOn(db, 'runAsync').mockImplementation(async (sql, ...args) => {
+    if (sql.startsWith('UPDATE cloud_state SET cursor')) throw new Error('disk full');
+    return original(sql, ...args);
+  });
+  await expect(applyRemotePage(owner, [{ revision: 2, note: { ...note, body: 'downloaded' } }], 2)).rejects.toThrow('disk full');
+  expect(await getNote(uuid)).toMatchObject({ body: 'Text' });
+  expect((await getCloudState()).cursor).toBe(1);
+  expect(await getPendingNotes()).toEqual([]);
+});
+it('never exposes uncommitted transaction data to readers or outgoing snapshots', async () => {
+  const { uuid, note } = await seed();
+  let release: () => void = () => undefined;
+  let reached: () => void = () => undefined;
+  const checkpoint = new Promise<void>((resolve) => { reached = resolve; });
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  const original = db.runAsync.bind(db);
+  jest.spyOn(db, 'runAsync').mockImplementation(async (sql, ...args) => {
+    if (sql.startsWith('UPDATE cloud_state SET cursor')) {
+      reached();
+      await wait;
+      throw new Error('simulated failed commit');
+    }
+    return original(sql, ...args);
+  });
+  const applying = applyRemotePage(owner, [{ revision: 2, note: { ...note, body: 'not yet committed' } }], 2);
+  const failed = expect(applying).rejects.toThrow('simulated failed commit');
+  await checkpoint;
+  expect(sqlite.prepare('SELECT body FROM notes WHERE uuid = ?').get(uuid)).toMatchObject({ body: 'not yet committed' });
+  let readFinished = false;
+  const reading = getNote(uuid).then((value) => { readFinished = true; return value; });
+  const outgoing = getPendingNotes();
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  expect(readFinished).toBe(false);
+  release();
+  await failed;
+  expect(await reading).toMatchObject({ body: 'Text' });
+  expect(await outgoing).toEqual([]);
+});
+it('prevents cross-account uploads and refuses in-flight application after opt-out', async () => {
+  const { uuid, note } = await seed();
+  await expect(bindCloudOwner('another-account')).rejects.toThrow('another Seed account');
+  await expect(applyRemotePage(owner, [{ revision: 2, note: { ...note, body: 'new' } }], 2, [], () => false)).rejects.toThrow();
+  expect(await getNote(uuid)).toMatchObject({ body: 'Text' });
+  expect((await getCloudState()).owner).toBe(owner);
+});
+it('never uploads local image paths or erases an existing local image on download', async () => {
+  await bindCloudOwner(owner);
+  const uuid = await createNote({ title: 'Image', body: 'Text', background: 'file:///private/photo.jpg' });
+  const [sent] = await getPendingNotes();
+  expect(sent.note.background).toBe('default');
+  expect(JSON.stringify(sent)).not.toContain('file:');
+  await applyRemotePage(owner, [{ revision: 1, note: sent.note }], 1, [sent]);
+  await applyRemotePage(owner, [{ revision: 2, note: { ...sent.note, body: 'remote change' } }], 2);
+  expect(await getNote(uuid)).toMatchObject({ background: 'file:///private/photo.jpg', body: 'remote change' });
+});
+it('merges editor drafts against changes downloaded while the editor was open', async () => {
+  const { uuid, note } = await seed();
+  const opened = (await getNote(uuid))!;
+  await applyRemotePage(owner, [{ revision: 2, note: { ...note, body: 'remote text' } }], 2);
+  await saveNoteDraft(uuid, { ...opened, title: 'Draft title' }, opened);
+  expect(await getNote(uuid)).toMatchObject({ title: 'Draft title', body: 'remote text' });
+  expect(await getPendingNotes()).toHaveLength(1);
+});
+it('saves an editor draft as a recoverable copy when the note was remotely deleted', async () => {
+  const { uuid, note } = await seed();
+  const opened = (await getNote(uuid))!;
+  await applyRemotePage(owner, [{ revision: 2, note: { ...note, deletedAt: '2026-02-01T00:00:00.000Z' } }], 2);
+  await saveNoteDraft(uuid, { ...opened, body: 'unsaved important edit' }, opened);
+  expect(await getNote(uuid)).toBeNull();
+  const [pending] = await getPendingNotes();
+  expect(pending.note).toMatchObject({ title: 'Original (conflict copy)', body: 'unsaved important edit' });
+});

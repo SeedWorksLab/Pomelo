@@ -28,14 +28,18 @@ and drag cards to reorder them, or use their accessible move buttons. Completed
 checklist items live in a collapsed Done section; note options can uncheck or
 delete them together. Save explicitly before leaving an editor.
 
-Use the right-hand menu for the archive and settings: system/light/dark appearance
+Use the collapsible sidebar for the archive and settings: system/light/dark appearance
 and preview cutoff. Notes support pastel colors, bundled Pomelo artwork, and
 images imported into private local storage. The supplied logo is the app icon.
 The feed uses FlashList's virtualized masonry layout; drag onto another card to
 change its position within the loaded notes and pinned/unpinned group.
 
-Cloud sync and cross-app exchange are **planned, not
-connected**. No analytics, remote assets, Google APIs or app update checks.
+Optional Seed Cloud sign-in/sync and sidebar profiles are implemented on the
+client, pending backend deployment and release verification. See
+[setup and merge behavior](docs/seed-cloud.md) and the
+[backend SQL handoff](release-plans/seed-cloud-backend.md).
+Cross-app exchange and sharing are not implemented. No analytics, arbitrary remote
+assets, Google APIs or app update checks.
 SQLite is not encrypted by Pomelo; this is an early foundation, not a production
 security guarantee or a backup system.
 

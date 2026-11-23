@@ -2,9 +2,12 @@
 
 ## Current behavior
 
-The app has no runtime HTTP transport, account flow, background sync, analytics,
-crash uploader, remote image, remote font or update feed. Notes remain in the
-app's SQLite database. User-selected background images are copied into private
+The app stays local unless the user explicitly enables Seed Cloud in Settings.
+The client implements Seed account sign-in and foreground note sync, but requires
+the separately deployed backend described in `docs/seed-cloud.md`. There are no
+analytics, crash uploaders, third-party services, remote fonts or update feeds.
+Notes remain in SQLite and opted-in note data is also uploaded to Seed Cloud.
+User-selected background images are copied into private
 app storage using the system image picker; they are never uploaded. Bundled
 Pomelo artwork is local. Removing a background does not immediately erase its
 local image file, so unsaved changes cannot invalidate another note's image.
@@ -24,31 +27,37 @@ Development tools (npm and Expo/Metro) may use the network. Their traffic is not
 application data traffic. Production privacy claims must be verified against a
 release build, not Expo Go.
 
-## Future Seed Cloud access
+## Optional Seed Cloud access
 
-`src/cloud/network-policy.ts` reserves only the exact official Seed Cloud HTTPS
-origin. It rejects credentials, alternate ports/hosts, query strings and unknown
-paths. It is a policy building block, **not an implemented transport or firewall**.
-There are currently no requests to authorize.
+`src/cloud/network-policy.ts` permits only the exact official Seed Cloud HTTPS
+origin, three Pomelo RPCs and narrow Auth endpoints. It rejects URL credentials,
+alternate ports/hosts, fragments, unknown paths and queries other than exact Auth
+grant/local-logout parameters. `src/cloud/transport.ts` is the sole transport.
 
-A future transport must require explicit opt-in, call the validator on every
-request, reject redirects (`redirect: 'error'`), send no ambient cookies, enforce
-timeouts/response limits and avoid logging payloads. No arbitrary URL setting.
+The transport requires explicit opt-in, validates every request, uses Expo's
+streaming fetch, rejects redirects (`redirect: 'error'`), omits ambient cookies,
+and enforces a 15-second timeout and 2 MB streamed response limit. It never logs
+payloads. Avatars are own-account processed PNG data, not remotely loaded URLs.
+Native refresh tokens use SecureStore; web sessions are memory-only. Sign-out
+disables restoration and retains local notes. No arbitrary URL setting.
 OS-level egress isolation is not supplied by Expo or Android's INTERNET
 permission; platform enforcement and traffic inspection remain release work.
 ESLint restrictions deter accidental fetch/WebSocket usage but cannot police
 native dependencies, indirect access or malicious code.
 
-Auth must use Seed accounts, not a third-party identity provider. Credential
-storage, token refresh and disabling access need review before implementation.
+Auth uses Seed email/password native sessions, not a third-party identity provider.
+Their existing platform-wide authority is not OAuth app isolation. Credential
+storage, refresh, redirect/egress behavior and disabling access require staging
+and release-device verification before shipping.
 Do not send notes, usage counts or device details just because the shared
 platform supports reporting them. Any such reporting needs a specific purpose
 and explicit consent; it is not part of this scaffold.
 
-Remote Pomelo tables need per-user RLS and grants in the central `../Supabase`
-repository. Pomelo must be registered in `public.seed_apps` and its schema
-exposed before any account integration ships. This setup does not modify or
-deploy that backend.
+Remote Pomelo tables need per-user RLS, narrowly granted RPCs, registration in
+`public.seed_apps`, and schema exposure in the central `../Supabase` repository.
+The SQL handoff is `release-plans/seed-cloud-backend.md`. This change does not
+modify or deploy that backend. No E2EE is implemented; cloud plaintext access is
+disclosed before opt-in. Imported images and device preferences are not synced.
 
 ## Cross-app exchange
 

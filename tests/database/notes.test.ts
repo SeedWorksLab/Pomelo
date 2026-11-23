@@ -55,6 +55,26 @@ it('upgrades existing text notes without changing their content or identity', ()
   } finally { legacy.close(); }
 });
 
+it('upgrades populated notebooks to a durable sync journal without altering notes or tombstones', () => {
+  const legacy = new DatabaseSync(':memory:');
+  try {
+    legacy.exec(MIGRATIONS[0].sql);
+    legacy.exec(MIGRATIONS[1].sql);
+    legacy.exec(`INSERT INTO notes(uuid, title, body, created_at, updated_at, deleted_at)
+      VALUES ('old', 'Existing', 'Never lose me', '2026-01-01', '2026-01-01', NULL),
+      ('deleted', 'Deleted', 'Retain tombstone', '2026-01-01', '2026-01-01', '2026-02-01')`);
+    legacy.exec(MIGRATIONS[2].sql);
+    expect(legacy.prepare('SELECT uuid, version, synced_version, remote_revision FROM note_sync ORDER BY uuid').all()).toEqual([
+      { uuid: 'deleted', version: 1, synced_version: 0, remote_revision: 0 },
+      { uuid: 'old', version: 1, synced_version: 0, remote_revision: 0 },
+    ]);
+    expect(legacy.prepare('SELECT body, deleted_at FROM notes WHERE uuid = ?').get('deleted')).toEqual({
+      body: 'Retain tombstone', deleted_at: '2026-02-01',
+    });
+    expect(legacy.prepare('SELECT owner, enabled, cursor FROM cloud_state').get()).toEqual({ owner: null, enabled: 0, cursor: 0 });
+  } finally { legacy.close(); }
+});
+
 it('saves checklist item order, completion and appearance, and searches item text', async () => {
   const items = [{ id: 'one', text: 'Citrus', done: false }, { id: 'two', text: 'Tea', done: true }];
   const uuid = await createNote({ title: 'Shopping', body: '', kind: 'checklist', items, background: 'mint' }, db);

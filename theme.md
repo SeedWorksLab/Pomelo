@@ -22,5 +22,7 @@ pin actions have explicit labels. Keep decorative work off startup/save paths.
 Pastel note backgrounds and bundled/local images are defined in
 `src/theme/backgrounds.ts`. Keep text readable on images with a surface scrim.
 Keep the Pomelo brand centered, with a left-side hamburger opening a full-height
-modal navigation drawer for Notes, Archive and Settings. The drawer has an explicit
-close button and dismisses on backdrop press or Back/Escape. There is no bottom bar.
+push-out sidebar for Notes, Archive and Settings. It slides in alongside the page,
+reducing the main content width so the notes grid reflows, without a backdrop or
+overlay. Keep it open while switching note sections. Close it with its close button,
+the hamburger toggle or Back/Escape. Respect reduced motion. There is no bottom bar.

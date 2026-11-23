@@ -11,6 +11,7 @@ import { NOTE_LIMITS, type NotePreview } from '../models/note';
 import { useAppTheme } from '../theme';
 import { findDropTarget, planNoteMove, type CardBounds } from '../services/note-order';
 import { getNoteGridLayout } from '../services/note-grid';
+import { onNotesChanged } from '../services/note-events';
 
 export default function NotesScreen() {
   const theme = useAppTheme();
@@ -57,6 +58,10 @@ export default function NotesScreen() {
     void refresh();
     return () => { request.current += 1; };
   }, [refresh]));
+
+  useEffect(() => onNotesChanged((source) => {
+    if (source === 'cloud') void refresh();
+  }), [refresh]);
 
   const loadMore = async () => {
     if (!hasMore || loading || paging.current || moving.current) return;
@@ -124,9 +129,16 @@ export default function NotesScreen() {
 
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
+      <View style={styles.workspace}>
+      <NavigationDrawer visible={menu} section={section} onClose={() => setMenu(false)}
+        onSelect={(destination) => {
+          if (destination === 'settings') { setMenu(false); router.push('/settings'); }
+          else setSection(destination);
+        }} />
+      <View style={styles.main}>
       <Appbar.Header statusBarHeight={0}>
-        <Appbar.Action icon="menu" accessibilityLabel="Open navigation menu"
-          accessibilityState={{ expanded: menu }} onPress={() => { setAdding(false); setMenu(true); }} />
+        <Appbar.Action icon="menu" accessibilityLabel={menu ? 'Hide navigation menu' : 'Open navigation menu'}
+          accessibilityState={{ expanded: menu }} onPress={() => { setAdding(false); setMenu(!menu); }} />
         <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.spacing[2] }}>
           <Image source={require('../../assets/pomelo-logo.jpg')} accessibilityLabel="Pomelo logo" style={{ width: 36, height: 36, borderRadius: theme.radii.medium }} />
           <Text variant="titleLarge">Pomelo</Text>
@@ -168,14 +180,15 @@ export default function NotesScreen() {
           <Menu.Item leadingIcon="checkbox-marked-outline" title="Checklist" onPress={() => { setAdding(false); router.push({ pathname: '/note', params: { kind: 'checklist' } }); }} />
         </Menu>
       </View>
-      <NavigationDrawer visible={menu} section={section} onClose={() => setMenu(false)}
-        onSelect={(destination) => {
-          setMenu(false);
-          if (destination === 'settings') router.push('/settings');
-          else setSection(destination);
-        }} />
+      </View>
+      </View>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({ screen: { flex: 1 }, grid: { flex: 1 } });
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  workspace: { flex: 1, flexDirection: 'row', overflow: 'hidden' },
+  main: { flex: 1, minWidth: 0, overflow: 'hidden' },
+  grid: { flex: 1 },
+});

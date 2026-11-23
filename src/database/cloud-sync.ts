@@ -1,0 +1,141 @@
+import type { SQLiteDatabase } from 'expo-sqlite';
+import { getDatabase } from './database';
+import { serializeWrite } from './write-queue';
+import { mergeNotes, type PendingNote, type RemoteNote, type SyncNote } from '../cloud/sync-model';
+import { parseSyncNote } from '../cloud/validation';
+
+interface StoredNoteRow {
+  uuid: string; title: string; body: string; pinned: number; archived: number;
+  created_at: string; updated_at: string; deleted_at: string | null;
+  kind: SyncNote['kind']; items_json: string; background: string; position: number;
+}
+interface SyncRow extends StoredNoteRow {
+  version: number; synced_version: number; remote_revision: number; base_json: string | null;
+}
+const columns = 'n.*, s.version, s.synced_version, s.remote_revision, s.base_json';
+const select = `SELECT ${columns} FROM notes n JOIN note_sync s ON s.uuid = n.uuid`;
+const portableBackground = (value: string) =>
+  ['default', 'peach', 'mint', 'lavender', 'lemon', 'pomelo', 'citrus'].includes(value) ? value : 'default';
+function snapshot(row: StoredNoteRow): SyncNote {
+  return parseSyncNote({
+    uuid: row.uuid, title: row.title, body: row.body, pinned: row.pinned === 1, archived: row.archived === 1,
+    createdAt: row.created_at, updatedAt: row.updated_at, deletedAt: row.deleted_at,
+    kind: row.kind, items: JSON.parse(row.items_json), background: portableBackground(row.background), position: row.position,
+  });
+}
+
+async function readState(db: SQLiteDatabase): Promise<{ owner: string | null; cursor: number; enabled: number }> {
+  const row = await db.getFirstAsync<{ owner: string | null; cursor: number; enabled: number }>('SELECT owner, cursor, enabled FROM cloud_state WHERE id = 1');
+  if (!row) throw new Error('Cloud state unavailable.');
+  return row;
+}
+
+export async function getCloudState(): Promise<{ owner: string | null; cursor: number; enabled: number }> {
+  return serializeWrite(async () => readState(await getDatabase()));
+}
+
+export async function setCloudEnabled(enabled: boolean): Promise<void> {
+  await serializeWrite(async () => {
+    await (await getDatabase()).runAsync('UPDATE cloud_state SET enabled = ? WHERE id = 1', Number(enabled));
+  });
+}
+
+/** A device notebook is bound once. Signing out never uploads it to a different account. */
+export async function bindCloudOwner(owner: string): Promise<void> {
+  await serializeWrite(async () => {
+    const db = await getDatabase();
+    await db.runAsync('UPDATE cloud_state SET owner = ? WHERE id = 1 AND (owner IS NULL OR owner = ?)', owner, owner);
+    const state = await readState(db);
+    if (state.owner !== owner) throw new Error('This notebook belongs to another Seed account. Sign in with its original account.');
+  });
+}
+
+export async function getPendingNotes(): Promise<PendingNote[]> {
+  return serializeWrite(async () => {
+    const db = await getDatabase();
+    // Start from the partial dirty index, never scan the notebook to find changes.
+    const rows = await db.getAllAsync<StoredNoteRow & { version: number; remote_revision: number }>(
+      `SELECT n.*, s.version, s.remote_revision FROM note_sync s INDEXED BY note_sync_pending
+       JOIN notes n ON n.uuid = s.uuid WHERE s.version > s.synced_version ORDER BY s.uuid LIMIT 16`,
+    );
+    const pending: PendingNote[] = [];
+    let bytes = 0;
+    for (const row of rows) {
+      const entry = { version: row.version, baseRevision: row.remote_revision, note: snapshot(row) };
+      // Bound each request, not just the number of notes. A maximal note fits alone.
+      const size = JSON.stringify(entry).length * 3;
+      if (pending.length && bytes + size > 1_000_000) break;
+      bytes += size;
+      pending.push(entry);
+    }
+    return pending;
+  });
+}
+
+async function writeNote(db: SQLiteDatabase, note: SyncNote, background = note.background): Promise<void> {
+  await db.runAsync(
+    `INSERT INTO notes(uuid, title, body, pinned, archived, created_at, updated_at, deleted_at, kind, items_json, background, position)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(uuid) DO UPDATE SET title=excluded.title, body=excluded.body, pinned=excluded.pinned,
+      archived=excluded.archived, updated_at=excluded.updated_at, deleted_at=excluded.deleted_at,
+      kind=excluded.kind, items_json=excluded.items_json, background=excluded.background, position=excluded.position`,
+    note.uuid, note.title, note.body, Number(note.pinned), Number(note.archived), note.createdAt,
+    note.updatedAt, note.deletedAt, note.kind, JSON.stringify(note.items), background, note.position,
+  );
+}
+
+async function applyRemote(db: SQLiteDatabase, remote: RemoteNote, sent?: PendingNote): Promise<boolean> {
+  const row = await db.getFirstAsync<SyncRow>(`${select} WHERE n.uuid = ?`, remote.note.uuid);
+  if (row && (remote.revision < row.remote_revision || (remote.revision === row.remote_revision && !sent))) return false;
+  const local = row ? snapshot(row) : null;
+  const base = sent?.note ?? (row?.base_json ? parseSyncNote(JSON.parse(row.base_json)) : null);
+  const dirty = row && row.version > row.synced_version;
+  const result = local && dirty ? mergeNotes(base, local, remote.note) : { note: remote.note, conflict: null };
+  if (result.conflict) {
+    const uuid = await db.getFirstAsync<{ uuid: string }>(
+      `SELECT lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' ||
+        substr(lower(hex(randomblob(2))), 2) || '-' ||
+        substr('89ab', (random() & 3) + 1, 1) || substr(lower(hex(randomblob(2))), 2) ||
+        '-' || lower(hex(randomblob(6))) AS uuid`,
+    );
+    if (!uuid) throw new Error('Could not preserve conflicting edit.');
+    const copy = result.conflict;
+    await writeNote(db, {
+      ...copy, uuid: uuid.uuid, title: `${copy.title.slice(0, 174)} (conflict copy)`,
+      deletedAt: null, archived: false,
+    }, row?.background ?? copy.background);
+  }
+  // Never propagate local filesystem/blob paths, and never erase the local image
+  // merely because its portable representation is "default".
+  const background = row && portableBackground(row.background) !== row.background && result.note.background === 'default'
+    ? row.background : result.note.background;
+  const changed = !local || JSON.stringify(local) !== JSON.stringify(result.note) || !!result.conflict;
+  if (!local || JSON.stringify(local) !== JSON.stringify(result.note)) await writeNote(db, result.note, background);
+  const clean = JSON.stringify(result.note) === JSON.stringify(remote.note);
+  await db.runAsync(
+    `UPDATE note_sync SET remote_revision = ?, base_json = ?,
+      synced_version = CASE WHEN ? THEN version ELSE synced_version END WHERE uuid = ?`,
+    remote.revision, JSON.stringify(remote.note), Number(clean), remote.note.uuid,
+  );
+  return changed;
+}
+
+/** Cursor, shadows, conflict copies and note writes commit together or not at all. */
+export async function applyRemotePage(
+  owner: string, records: RemoteNote[], cursor?: number, sent: PendingNote[] = [],
+  stillAllowed: () => boolean = () => true,
+): Promise<boolean> {
+  return serializeWrite(async () => {
+    const db = await getDatabase();
+    let changed = false;
+    await db.withTransactionAsync(async () => {
+      if (!stillAllowed() || (await readState(db)).owner !== owner) throw new Error('Cloud access stopped.');
+      for (const record of records) {
+        changed = await applyRemote(db, record, sent.find((entry) => entry.note.uuid === record.note.uuid)) || changed;
+      }
+      if (cursor !== undefined) await db.runAsync('UPDATE cloud_state SET cursor = ? WHERE id = 1 AND cursor <= ?', cursor, cursor);
+      if (!stillAllowed()) throw new Error('Cloud access stopped.');
+    });
+    return changed;
+  });
+}

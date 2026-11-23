@@ -3,8 +3,8 @@ import { BackHandler, ImageBackground, KeyboardAvoidingView, Platform, ScrollVie
 import { router, Stack, useLocalSearchParams, useNavigation } from 'expo-router';
 import { ActivityIndicator, Button, Checkbox, Dialog, IconButton, Menu, Portal, Text, TextInput } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { createNote, deleteNote, getNote, updateNote } from '../database/notes';
-import { NOTE_LIMITS, type ChecklistItem } from '../models/note';
+import { createNote, deleteNote, getNote, saveNoteDraft } from '../database/notes';
+import { NOTE_LIMITS, type ChecklistItem, type Note } from '../models/note';
 import { validateNote } from '../services/note-service';
 import { useAppTheme } from '../theme';
 import { backgroundColor, backgroundImage, backgrounds, imageBackgrounds } from '../theme/backgrounds';
@@ -33,6 +33,7 @@ export default function NoteScreen() {
   const [confirm, setConfirm] = useState(false);
   const allowExit = useRef(false);
   const saveLock = useRef(false);
+  const openedNote = useRef<Note | null>(null);
   const dirty = title !== initial.title || body !== initial.body || JSON.stringify({ items, background }) !== initialExtra;
 
   useEffect(() => {
@@ -41,6 +42,7 @@ export default function NoteScreen() {
     void getNote(uuid).then((note) => {
       if (!active) return;
       if (!note) throw new Error('Missing note');
+      openedNote.current = note;
       setTitle(note.title);
       setBody(note.body);
       setInitial({ title: note.title, body: note.body });
@@ -89,7 +91,7 @@ export default function NoteScreen() {
     setSaving(true);
     setError(null);
     try {
-      if (uuid) await updateNote(uuid, input);
+      if (uuid && openedNote.current) await saveNoteDraft(uuid, input, openedNote.current);
       else await createNote(input);
       allowExit.current = true;
       router.back();
@@ -165,7 +167,7 @@ export default function NoteScreen() {
                 mode={background === value ? 'contained' : 'text'} onPress={() => setBackground(value)}>{value} image</Button>)}
               <Button icon="image-plus" disabled={saving || loadFailed} onPress={() => void pickImage()}>Import image</Button>
             </View>}
-            <Text variant="bodySmall">Stored only on this device. Save before leaving.</Text>
+            <Text variant="bodySmall">Saved locally first. Seed Cloud syncs saved changes only when enabled. Save before leaving.</Text>
             {error && <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.error }}>{error}</Text>}
             <View style={{ flexDirection: 'row', gap: theme.spacing[3] }}>
               <Button mode="contained" onPress={() => void save()} loading={saving} disabled={saving || loadFailed}>Save note</Button>
