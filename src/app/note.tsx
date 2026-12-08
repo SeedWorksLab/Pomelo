@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, AppState, BackHandler, Image, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, AppState, BackHandler, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { ActivityIndicator, Button, Checkbox, Dialog, IconButton, Menu, Portal, Text } from 'react-native-paper';
 import { NoteEditorFrame } from '../components/note-editor-frame';
@@ -8,11 +8,17 @@ import { getLabels } from '../database/labels';
 import { NOTE_LIMITS, type ChecklistItem, type Label, type Note, type NoteInput, type TextFormat } from '../models/note';
 import { NoteAutosave, type SaveStatus } from '../services/note-autosave';
 import { useAppTheme } from '../theme';
-import { backgroundColor, backgroundImage, backgrounds, imageBackgrounds, pastelInk } from '../theme/backgrounds';
+import { backgroundColor, backgroundImage, defaultImageOpacity, localImageOptions, withImageOpacity } from '../theme/backgrounds';
 import { importBackground } from '../integrations/local-images';
-import { deleteCompleted, insertItemAfter, moveItem, uncheckAll, updateItem } from '../services/checklist-service';
+import { changeIndent, checklistGroupEnd, deleteCompleted, insertItemAfter, moveChecklistGroup, removeChecklistItem, setGroupDone, splitChecklist, uncheckAll, updateItem } from '../services/checklist-service';
 import { ChecklistDragHandle } from '../components/checklist-drag-handle';
-import { isTextColor, textFormatStyle } from '../services/text-format';
+import { textFormatStyle } from '../services/text-format';
+import { prefersLightInk } from '../services/color-picker';
+import { lightColors } from '../theme/tokens/colors';
+import { paragraphFormat } from '../services/note-paragraphs';
+import { NoteParagraphEditor } from '../components/note-paragraph-editor';
+import { NoteBackgroundPicker } from '../components/note-background-picker';
+import { NoteColorPicker } from '../components/note-color-picker';
 
 function closeEditor() {
   if (router.canGoBack()) router.back();
@@ -56,15 +62,15 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
   const { title, body, kind, items, background } = draft;
   const [doneOpen, setDoneOpen] = useState(false);
   const [focusItem, setFocusItem] = useState<string | null>(null);
-  const [field, setField] = useState('body');
+  const [field, setField] = useState(newKind === 'checklist' || note?.kind === 'checklist' ? 'title' : 'paragraph:0');
   const [formatOpen, setFormatOpen] = useState(false);
-  const [colorOpen, setColorOpen] = useState(false);
-  const [textColor, setTextColor] = useState('');
+  const [colorOpen, setColorOpen] = useState<'text' | 'background' | null>(null);
+  const [opacityInput, setOpacityInput] = useState<string | null>(null);
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [labels, setLabels] = useState<Label[]>([]);
   const [itemMenu, setItemMenu] = useState<string | null>(null);
   const [dragItem, setDragItem] = useState<string | null>(null);
-  const [dragOffset] = useState(() => new Animated.Value(0));
+  const [dragOffset] = useState(() => new Animated.ValueXY());
   const itemLayouts = useRef(new Map<string, { y: number; height: number }>());
   const [menu, setMenu] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -135,45 +141,56 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
     } catch { setError('Could not import image. Choose a local image smaller than 20 MB.'); }
   };
   const image = backgroundImage(background);
-  const pastel = background !== 'default' && !image ? backgroundColor(background) : undefined;
-  const ink = pastel ? pastelInk : theme.colors.onSurface;
-  const hint = pastel ? pastelInk : theme.colors.onSurfaceVariant;
-  const format = draft.formats[field];
+  const customImage = localImageOptions(background);
+  const surface = (background !== 'default' && !image ? backgroundColor(background) : undefined) ?? theme.colors.surface;
+  const lightIcons = prefersLightInk(surface);
+  const ink = lightIcons ? lightColors.onPrimary : lightColors.onSurface;
+  const hint = ink;
+  const format = field.startsWith('paragraph:') ? paragraphFormat(draft.formats, Number(field.slice(10))) : draft.formats[field];
   const setFormat = (change: Partial<TextFormat>) => {
-    edit({ formats: { ...latest.current.formats, [field]: { ...latest.current.formats[field], ...change } } });
+    edit({ formats: { ...latest.current.formats, [field]: { ...format, ...change } } });
   };
+  const { active, done } = splitChecklist(items);
+  const groups = useMemo(() => new Map(items.map((item, index) => [item.id, index])), [items]);
+  const dragStart = dragItem === null ? -1 : groups.get(dragItem) ?? -1;
+  const dragEnd = dragStart < 0 ? -1 : items[dragStart].indented ? dragStart + 1 : checklistGroupEnd(items, dragStart);
   const itemKey = (id: string) => `item:${id}`;
-  const moveInGroup = (item: ChecklistItem, direction: number) => setItems((previous) => {
-    const same = previous.filter((entry) => entry.done === item.done);
-    const moved = moveItem(same, item.id, direction);
-    let index = 0;
-    return previous.map((entry) => entry.done === item.done ? moved[index++] : entry);
-  });
-  const renderItem = (item: ChecklistItem) => <Animated.View key={item.id}
+  const moveInGroup = (item: ChecklistItem, section: ChecklistItem[], direction: number) => {
+    const index = section.findIndex((entry) => entry.id === item.id);
+    const target = direction === 1 && !item.indented ? checklistGroupEnd(section, index) : index + direction;
+    if (section[target]) setItems((previous) => moveChecklistGroup(previous, item.id, section[target].id));
+  };
+  const renderItem = (item: ChecklistItem, section: ChecklistItem[]) => {
+    const index = groups.get(item.id) ?? -1;
+    const dragging = index >= dragStart && index < dragEnd;
+    return <Animated.View key={item.id}
     onLayout={({ nativeEvent: { layout } }) => itemLayouts.current.set(item.id, layout)}
     style={[styles.row, { paddingLeft: item.indented ? theme.spacing[2] : 0 },
-      dragItem === item.id && { zIndex: 2, backgroundColor: pastel ?? theme.colors.surface, transform: [{ translateY: dragOffset }] }]}>
+      dragging && { zIndex: 2, backgroundColor: surface, transform: dragOffset.getTranslateTransform() }]}>
     <ChecklistDragHandle disabled={disabled} color={hint}
       offset={dragOffset} onStart={() => setDragItem(item.id)} onEnd={(delta) => {
         setDragItem(null);
-        const group = latest.current.items.filter((entry) => entry.done === item.done);
-        const index = group.findIndex((entry) => entry.id === item.id);
+         if (Math.abs(delta.x) >= 24 && Math.abs(delta.x) > Math.abs(delta.y)) {
+           setItems((previous) => changeIndent(previous, item.id, delta.x > 0));
+           return;
+         }
+         const index = section.findIndex((entry) => entry.id === item.id);
         const start = itemLayouts.current.get(item.id);
-        if (!start || !delta || index < 0) return;
-        const y = start.y + start.height / 2 + delta;
+         if (!start || !delta.y || index < 0) return;
+         const y = start.y + start.height / 2 + delta.y;
         let closest = index;
-        let distance = Math.abs(delta);
-        group.forEach((entry, target) => {
+         let distance = Math.abs(delta.y);
+         section.forEach((entry, target) => {
           const layout = itemLayouts.current.get(entry.id);
           if (!layout) return;
           const gap = Math.abs(y - layout.y - layout.height / 2);
           if (gap < distance) { distance = gap; closest = target; }
         });
-        if (closest !== index) moveInGroup(item, closest - index);
+         if (closest !== index) setItems((previous) => moveChecklistGroup(previous, item.id, section[closest].id));
       }} />
     <Checkbox.Android status={item.done ? 'checked' : 'unchecked'} disabled={disabled} color={ink} uncheckedColor={hint}
       accessibilityLabel={`${item.done ? 'Uncheck' : 'Check'} ${item.text || 'empty item'}`}
-      onPress={() => setItems((previous) => updateItem(previous, item.id, { done: !item.done }))} />
+       onPress={() => setItems((previous) => setGroupDone(previous, item.id, !item.done))} />
     <TextInput placeholder="List item" accessibilityLabel="Checklist item" underlineColorAndroid="transparent"
       autoFocus={focusItem === item.id} onFocus={() => { setFocusItem(null); setField(itemKey(item.id)); }}
       onSubmitEditing={() => {
@@ -191,82 +208,77 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
     }>
       <Menu.Item title={item.indented ? 'Outdent item' : 'Indent item'} onPress={() => {
         setItemMenu(null);
-        setItems((previous) => updateItem(previous, item.id, { indented: !item.indented }));
+         setItems((previous) => changeIndent(previous, item.id, !item.indented));
       }} />
-      <Menu.Item title="Move item up" onPress={() => { setItemMenu(null); moveInGroup(item, -1); }} />
-      <Menu.Item title="Move item down" onPress={() => { setItemMenu(null); moveInGroup(item, 1); }} />
+       <Menu.Item title="Move item up" onPress={() => { setItemMenu(null); moveInGroup(item, section, -1); }} />
+       <Menu.Item title="Move item down" onPress={() => { setItemMenu(null); moveInGroup(item, section, 1); }} />
       <Menu.Item title="Delete item" onPress={() => {
         setItemMenu(null);
-        setItems((previous) => previous.filter((value) => value.id !== item.id));
+         setItems((previous) => removeChecklistItem(previous, item.id));
       }} />
     </Menu>
-  </Animated.View>;
+   </Animated.View>;
+  };
 
   return (
-    <NoteEditorFrame onClose={() => {
-      if (action) setAction(null);
-      else if (menu) setMenu(false);
-      else leave();
-    }}>
-       <View style={[styles.row, { paddingHorizontal: theme.spacing[3], paddingVertical: theme.spacing[1],
-         backgroundColor: pastel ?? theme.colors.surface }]}>
-         {image && <Image source={image} resizeMode="cover" style={[StyleSheet.absoluteFill, styles.image]} />}
-         <IconButton icon="arrow-left" iconColor={ink} accessibilityLabel="Back to notes" disabled={disabled} onPress={leave} />
-         <View style={styles.fill} />
-      </View>
-      <View style={[styles.fill, { backgroundColor: pastel ?? theme.colors.surface }]}>
-        {image && <Image source={image} resizeMode="cover" style={[StyleSheet.absoluteFill, styles.image]} />}
-         <ScrollView scrollEnabled={!dragItem} keyboardShouldPersistTaps="handled" contentContainerStyle={{
-           flexGrow: 1, paddingHorizontal: theme.spacing[3], paddingVertical: theme.spacing[4], gap: theme.spacing[3],
-        }}>
+     <NoteEditorFrame color={surface} image={image} opacity={customImage?.opacity ?? defaultImageOpacity} lightIcons={lightIcons} onClose={() => {
+       if (action) setAction(null);
+       else if (menu) setMenu(false);
+       else leave();
+     }}>
+        <View style={[styles.row, { paddingHorizontal: theme.spacing[2], paddingVertical: theme.spacing[1] }]}>
+          <IconButton icon="arrow-left" iconColor={ink} accessibilityLabel="Back to notes" disabled={disabled} onPress={leave} />
           <TextInput placeholder="Title" accessibilityLabel="Note title" underlineColorAndroid="transparent"
-             onFocus={() => setField('title')}
-             placeholderTextColor={hint} style={[theme.fonts.headlineSmall, styles.field, textFormatStyle(draft.formats.title, ink)]}
-            value={title} onChangeText={(text) => edit({ title: text })} maxLength={NOTE_LIMITS.title} editable={!disabled} />
-          {kind === 'checklist' ? <View>
-             <View>{items.filter((item) => !item.done).map(renderItem)}</View>
+              onFocus={() => setField('title')}
+              placeholderTextColor={hint} style={[theme.fonts.headlineSmall, styles.field, styles.fill, textFormatStyle(draft.formats.title, ink)]}
+             value={title} onChangeText={(text) => edit({ title: text })} maxLength={NOTE_LIMITS.title} editable={!disabled} />
+          {(autosave.uuid || kind === 'checklist') && <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={
+            <IconButton icon="dots-vertical" iconColor={ink} accessibilityLabel="Note options" disabled={disabled} onPress={() => setMenu(true)} />
+          }>
+            {kind === 'checklist' && <Menu.Item title="Uncheck all items" onPress={() => { setItems(uncheckAll); setMenu(false); }} />}
+            {kind === 'checklist' && <Menu.Item title="Delete checked items" onPress={() => { setAction('items'); setMenu(false); }} />}
+            {autosave.uuid && <Menu.Item title="Move to trash" onPress={() => { setAction('note'); setMenu(false); }} />}
+          </Menu>}
+       </View>
+       <View style={styles.fill}>
+          {kind === 'checklist' ?
+          <ScrollView scrollEnabled={!dragItem} keyboardShouldPersistTaps="always" contentContainerStyle={{
+            flexGrow: 1, paddingHorizontal: theme.spacing[3], paddingVertical: theme.spacing[2], gap: theme.spacing[3],
+         }}>
+              <View>{active.map((item) => renderItem(item, active))}</View>
             <Button icon="plus" textColor={ink} style={styles.start} disabled={disabled || items.length >= 500} onPress={() => setItems((previous) => [
               ...previous, { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, text: '', done: false },
             ])}>Add item</Button>
             {items.some((item) => item.done) && <Button textColor={ink} style={styles.start} icon={doneOpen ? 'chevron-up' : 'chevron-down'} accessibilityLabel="Toggle done items"
               onPress={() => setDoneOpen(!doneOpen)}>Done ({items.filter((item) => item.done).length})</Button>}
-             {doneOpen && <View>{items.filter((item) => item.done).map(renderItem)}</View>}
-          </View> : <TextInput placeholder="Take a note…" accessibilityLabel="Note text" multiline underlineColorAndroid="transparent"
-             placeholderTextColor={hint} textAlignVertical="top" onFocus={() => setField('body')}
-            value={body} onChangeText={(text) => edit({ body: text })} maxLength={NOTE_LIMITS.body}
-             editable={!disabled} style={[theme.fonts.bodyLarge, styles.field, styles.body, textFormatStyle(draft.formats.body, ink)]} />}
-        </ScrollView>
-      </View>
-      {appearanceOpen && <ScrollView keyboardShouldPersistTaps="handled" style={styles.palette}
-        contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: theme.spacing[3] }}>
-        {Object.entries(backgrounds).map(([value, option]) => <Button key={value} disabled={disabled}
-          mode={background === value ? 'contained' : 'text'} onPress={() => setBackground(value)}>{option.label}</Button>)}
-        {Object.keys(imageBackgrounds).map((value) => <Button key={value} disabled={disabled}
-          mode={background === value ? 'contained' : 'text'} onPress={() => setBackground(value)}>{value} image</Button>)}
-        <Button icon="image-plus" disabled={disabled} onPress={() => void pickImage()}>Import image</Button>
-       </ScrollView>}
-       {formatOpen && <ScrollView horizontal keyboardShouldPersistTaps="always" style={styles.palette}
-         contentContainerStyle={{ alignItems: 'center', paddingHorizontal: theme.spacing[2] }}>
-         <Text>{field === 'title' ? 'Title' : field === 'body' ? 'Note text' : 'Checklist item'}</Text>
+              {doneOpen && <View>{done.map((item) => renderItem(item, done))}</View>}
+          </ScrollView> : <NoteParagraphEditor body={body} formats={draft.formats} ink={ink} hint={hint} disabled={disabled}
+             onFocus={setField} onEdit={(body, formats) => edit({ body, formats })} />}
+       </View>
+       {appearanceOpen && <NoteBackgroundPicker value={background} disabled={disabled} onSelect={setBackground}
+         onColor={() => setColorOpen('background')} onImage={() => void pickImage()}
+         onOpacity={() => setOpacityInput(String(Math.round((customImage?.opacity ?? defaultImageOpacity) * 100)))} />}
+        {formatOpen && <ScrollView horizontal keyboardShouldPersistTaps="always" style={styles.palette}
+          contentContainerStyle={{ alignItems: 'center', paddingHorizontal: theme.spacing[2], backgroundColor: theme.colors.surface }}>
+          <Text>{field === 'title' ? 'Title' : field.startsWith('paragraph:') ? 'Paragraph' : 'Checklist item'}</Text>
          <Button compact onPress={() => setFormat({ heading: undefined })}>Body</Button>
          <Button compact mode={format?.heading === 1 ? 'contained' : 'text'} onPress={() => setFormat({ heading: 1 })}>H1</Button>
          <Button compact mode={format?.heading === 2 ? 'contained' : 'text'} onPress={() => setFormat({ heading: 2 })}>H2</Button>
          {(['bold', 'italic', 'underline'] as const).map((style) => <IconButton key={style} icon={`format-${style}`}
            accessibilityLabel={style} selected={!!format?.[style]} onPress={() => setFormat({ [style]: !format?.[style] })} />)}
-         <Button compact onPress={() => { setTextColor(format?.color ?? ''); setColorOpen(true); }}>Text color</Button>
+          <Button compact onPress={() => setColorOpen('text')}>Text color</Button>
        </ScrollView>}
       {error && <View style={[styles.row, { paddingHorizontal: theme.spacing[4] }]}>
         <Text accessibilityLiveRegion="polite" style={[styles.fill, { color: theme.colors.error }]}>{error}</Text>
         {status === 'error' && <Button onPress={() => void autosave.flush()}>Retry</Button>}
       </View>}
-       <View style={[styles.row, { paddingHorizontal: theme.spacing[3], borderTopWidth: StyleSheet.hairlineWidth,
-         borderColor: theme.colors.outlineVariant, backgroundColor: pastel ?? theme.colors.surface }]}>
-         {image && <Image source={image} resizeMode="cover" style={[StyleSheet.absoluteFill, styles.image]} />}
-         <IconButton icon="palette-outline" iconColor={ink} accessibilityLabel="Note background" accessibilityState={{ expanded: appearanceOpen }}
-           disabled={disabled} onPress={() => setAppearanceOpen(!appearanceOpen)} />
+        <View style={[styles.row, { paddingHorizontal: theme.spacing[3], borderTopWidth: StyleSheet.hairlineWidth,
+          borderColor: theme.colors.outlineVariant }]}>
+          <IconButton icon="palette-outline" iconColor={ink} accessibilityLabel="Note background" accessibilityState={{ expanded: appearanceOpen }}
+            disabled={disabled} onPress={() => { setFormatOpen(false); setAppearanceOpen(!appearanceOpen); }} />
          <IconButton icon="format-text" iconColor={ink} accessibilityLabel="Text formatting" accessibilityState={{ expanded: formatOpen }}
            disabled={disabled} onPress={() => {
-             if (kind === 'checklist' && field === 'body') setField('title');
+              setAppearanceOpen(false);
              setFormatOpen(!formatOpen);
            }} />
          <IconButton icon="label-outline" iconColor={ink} accessibilityLabel="Choose label" disabled={disabled} onPress={async () => {
@@ -276,13 +288,6 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
          <Text variant="bodySmall" style={[styles.fill, { color: hint }]}>
           {status === 'pending' ? 'Saving…' : status === 'saved' ? 'Saved locally' : ''}
         </Text>
-        {(autosave.uuid || kind === 'checklist') && <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={
-           <IconButton icon="dots-vertical" iconColor={ink} accessibilityLabel="Note options" disabled={disabled} onPress={() => setMenu(true)} />
-        }>
-          {kind === 'checklist' && <Menu.Item title="Uncheck all items" onPress={() => { setItems(uncheckAll); setMenu(false); }} />}
-          {kind === 'checklist' && <Menu.Item title="Delete checked items" onPress={() => { setAction('items'); setMenu(false); }} />}
-           {autosave.uuid && <Menu.Item title="Move to trash" onPress={() => { setAction('note'); setMenu(false); }} />}
-        </Menu>}
       </View>
        <Portal>
          <Dialog visible={labelsOpen} onDismiss={() => setLabelsOpen(false)}>
@@ -293,13 +298,28 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
                onPress={() => { edit({ labelId: label.id }); setLabelsOpen(false); }}>{label.name}</Button>)}
            </ScrollView></Dialog.ScrollArea>
          </Dialog>
-         <Dialog visible={colorOpen} onDismiss={() => setColorOpen(false)}>
-           <Dialog.Title>Text color</Dialog.Title>
-           <Dialog.Content><TextInput accessibilityLabel="Text color, hex code" placeholder="#RRGGBB"
-             value={textColor} onChangeText={setTextColor} maxLength={7} /></Dialog.Content>
-           <Dialog.Actions>
-             <Button onPress={() => { setFormat({ color: undefined }); setColorOpen(false); }}>Default</Button>
-             <Button disabled={!isTextColor(textColor)} onPress={() => { setFormat({ color: textColor }); setColorOpen(false); }}>Apply</Button>
+          {colorOpen && <NoteColorPicker key={colorOpen} title={colorOpen === 'text' ? 'Text color' : 'Background color'}
+            initial={colorOpen === 'text' ? format?.color ?? '' : backgroundColor(background) ?? surface}
+            onClose={() => setColorOpen(null)} onDefault={() => {
+              if (colorOpen === 'text') setFormat({ color: undefined });
+              else setBackground('default');
+              setColorOpen(null);
+            }} onApply={(hex) => {
+              if (colorOpen === 'text') setFormat({ color: hex });
+              else setBackground(hex);
+              setColorOpen(null);
+            }} />}
+          <Dialog visible={opacityInput !== null} onDismiss={() => setOpacityInput(null)}>
+            <Dialog.Title>Picture opacity</Dialog.Title>
+            <Dialog.Content><TextInput accessibilityLabel="Picture opacity, 0 to 100 percent" placeholder="0–100%"
+              keyboardType="number-pad" value={opacityInput ?? ''} maxLength={3}
+              onChangeText={(value) => setOpacityInput(value.replace(/\D/g, ''))} /></Dialog.Content>
+            <Dialog.Actions>
+              <Button onPress={() => setOpacityInput(null)}>Cancel</Button>
+              <Button disabled={!opacityInput || Number(opacityInput) > 100} onPress={() => {
+                if (customImage && opacityInput !== null) setBackground(withImageOpacity(customImage.uri, Number(opacityInput)));
+                setOpacityInput(null);
+              }}>Apply</Button>
            </Dialog.Actions>
          </Dialog>
         <Dialog visible={action !== null} onDismiss={() => setAction(null)}>
@@ -323,8 +343,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' },
   field: { padding: 0, outlineWidth: 0 },
   item: { flex: 1, minWidth: 0, paddingVertical: 0, outlineWidth: 0 },
-  body: { flexGrow: 1, minHeight: 120 },
   start: { alignSelf: 'flex-start' },
-  image: { width: '100%', height: '100%', opacity: 0.14 },
   palette: { flexGrow: 0, maxHeight: 144 },
 });

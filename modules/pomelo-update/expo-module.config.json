@@ -1,0 +1,4 @@
+{
+  "platforms": ["android"],
+  "android": { "modules": ["lab.seedworks.pomelo.update.PomeloUpdateModule"] }
+}

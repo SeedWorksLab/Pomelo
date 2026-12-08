@@ -9,6 +9,7 @@
     "android": {
       "package": "lab.seedworks.pomelo",
       "versionCode": 3,
+      "softwareKeyboardLayoutMode": "resize",
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
@@ -29,6 +30,15 @@
       "expo-router",
       "expo-sqlite",
       [
+        "expo-splash-screen",
+        {
+          "image": "./assets/pomelo-splash.png",
+          "imageWidth": 120,
+          "backgroundColor": "#F8F6ED",
+          "dark": { "image": "./assets/pomelo-splash.png", "backgroundColor": "#1A1D16" }
+        }
+      ],
+      [
         "expo-image-picker",
         {
           "photosPermission": false,
@@ -38,7 +48,8 @@
       ],
       "./plugins/with-private-image-picker",
       "expo-secure-store",
-      "./plugins/with-small-apks"
+      "./plugins/with-small-apks",
+      "./plugins/with-production-signing"
     ],
     "updates": {
       "enabled": false

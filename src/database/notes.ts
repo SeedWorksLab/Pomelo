@@ -63,11 +63,12 @@ export async function getNotes(
   const rows = await database.getAllAsync<NoteRow>(
     `SELECT uuid, title, substr(body, 1, ?) AS body, pinned, archived,
       created_at, updated_at, deleted_at, kind, '[]' AS items_json, background, label_id, trashed_at,
-      json_object('title', json_extract(format_json, '$.title'), 'body', json_extract(format_json, '$.body')) AS format_json FROM notes
+      (SELECT json_group_object(key, value) FROM json_each(notes.format_json)
+        WHERE key IN ('title', 'body') OR (key GLOB 'paragraph:[0-9]*' AND CAST(substr(key, 11) AS INTEGER) < ?)) AS format_json FROM notes
       WHERE deleted_at IS NULL AND ${filter}
       AND (title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')
       ORDER BY pinned DESC, position ASC, updated_at DESC, uuid ASC LIMIT ? OFFSET ?`,
-    NOTE_LIMITS.preview, ...args, pattern, pattern, NOTE_LIMITS.page, offset,
+    NOTE_LIMITS.preview, NOTE_LIMITS.preview, ...args, pattern, pattern, NOTE_LIMITS.page, offset,
   );
   return rows.map((row) => {
     const { body, ...note } = rowToNote(row);

@@ -1,21 +1,28 @@
 import { Animated, View } from 'react-native';
-import { Icon } from 'react-native-paper';
 import { useAppTheme } from '../theme';
 import { useRef } from 'react';
 
 export function ChecklistDragHandle({ disabled, color, onStart, onEnd, offset }: {
-  disabled: boolean; color: string; onStart: () => void; onEnd: (delta: number) => void; offset: Animated.Value;
+  disabled: boolean; color: string; onStart: () => void; onEnd: (delta: { x: number; y: number }) => void; offset: Animated.ValueXY;
 }) {
   const theme = useAppTheme();
-  const start = useRef(0);
+  const start = useRef({ x: 0, y: 0 });
+  const zero = { x: 0, y: 0 };
   return <View accessibilityLabel="Drag checklist item"
     onStartShouldSetResponder={() => !disabled}
-    onResponderGrant={(event) => { start.current = event.nativeEvent.pageY; onStart(); }}
-    onResponderMove={(event) => offset.setValue(event.nativeEvent.pageY - start.current)}
-    onResponderRelease={(event) => { offset.setValue(0); onEnd(event.nativeEvent.pageY - start.current); }}
-    onResponderTerminate={() => { offset.setValue(0); onEnd(0); }}
+    onResponderGrant={({ nativeEvent }) => { start.current = { x: nativeEvent.pageX, y: nativeEvent.pageY }; onStart(); }}
+    onResponderMove={({ nativeEvent }) => offset.setValue({ x: nativeEvent.pageX - start.current.x, y: nativeEvent.pageY - start.current.y })}
+    onResponderRelease={({ nativeEvent }) => {
+      offset.setValue(zero);
+      onEnd({ x: nativeEvent.pageX - start.current.x, y: nativeEvent.pageY - start.current.y });
+    }}
+    onResponderTerminate={() => { offset.setValue(zero); onEnd(zero); }}
     onResponderTerminationRequest={() => false}
     style={{ width: theme.spacing[8], height: theme.spacing[8], alignItems: 'center', justifyContent: 'center', touchAction: 'none' }}>
-    <Icon source="drag" size={20} color={color} />
+    <View pointerEvents="none" style={{ gap: theme.spacing[1] }}>
+      {[0, 1, 2].map((row) => <View key={row} style={{ flexDirection: 'row', gap: theme.spacing[1] }}>
+        {[0, 1].map((column) => <View key={column} style={{ width: 5, height: 5, borderRadius: theme.radii.pill, backgroundColor: color }} />)}
+      </View>)}
+    </View>
   </View>;
 }

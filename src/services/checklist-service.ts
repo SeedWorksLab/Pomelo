@@ -9,7 +9,15 @@ export function uncheckAll(items: ChecklistItem[]): ChecklistItem[] {
 }
 
 export function deleteCompleted(items: ChecklistItem[]): ChecklistItem[] {
-  return items.filter((item) => !item.done);
+  let retainedParent = false;
+  const kept: ChecklistItem[] = [];
+  for (const item of items) {
+    if (!item.indented) retainedParent = false;
+    if (item.done) continue;
+    kept.push(item.indented && !retainedParent ? { ...item, indented: false } : item);
+    retainedParent = true;
+  }
+  return kept;
 }
 
 export function moveItem(items: ChecklistItem[], id: string, direction: number): ChecklistItem[] {
@@ -26,6 +34,77 @@ export function insertItemAfter(items: ChecklistItem[], id: string, newId: strin
   const index = items.findIndex((item) => item.id === id);
   if (index < 0) return items;
   const next = [...items];
-  next.splice(index + 1, 0, { id: newId, text: '', done: false, indented: items[index].indented });
+  const at = items[index].indented ? index + 1 : checklistGroupEnd(items, index);
+  next.splice(at, 0, { id: newId, text: '', done: false, indented: items[index].indented });
   return next;
+}
+
+export function checklistGroupEnd(items: ChecklistItem[], index: number): number {
+  let end = index + 1;
+  while (items[end]?.indented) end++;
+  return end;
+}
+
+function parentIndex(items: ChecklistItem[], index: number): number {
+  while (index >= 0 && items[index].indented) index--;
+  return index;
+}
+
+export function setGroupDone(items: ChecklistItem[], id: string, done: boolean): ChecklistItem[] {
+  const index = items.findIndex((item) => item.id === id);
+  if (index < 0) return items;
+  const end = items[index].indented ? index + 1 : checklistGroupEnd(items, index);
+  return items.map((item, i) => i >= index && i < end ? { ...item, done } : item);
+}
+
+export function splitChecklist(items: ChecklistItem[]) {
+  const active: ChecklistItem[] = [], done: ChecklistItem[] = [];
+  let target = active;
+  for (const [index, item] of items.entries()) {
+    if (!item.indented || index === 0) target = item.done ? done : active;
+    target.push(item);
+  }
+  return { active, done };
+}
+
+export function changeIndent(items: ChecklistItem[], id: string, indented: boolean): ChecklistItem[] {
+  const index = items.findIndex((item) => item.id === id);
+  if (index < 0 || !!items[index].indented === indented) return items;
+  if (indented) {
+    if (index === 0 || items[index + 1]?.indented || parentIndex(items, index - 1) < 0) return items;
+    const parent = items[parentIndex(items, index - 1)];
+    if (parent.done !== items[index].done) return items;
+    return updateItem(items, id, { indented: true });
+  }
+  const next = [...items];
+  const end = checklistGroupEnd(items, index);
+  next.splice(index, 1);
+  next.splice(end - 1, 0, { ...items[index], indented: false });
+  return next;
+}
+
+export function moveChecklistGroup(items: ChecklistItem[], id: string, targetId: string): ChecklistItem[] {
+  const from = items.findIndex((item) => item.id === id);
+  const target = items.findIndex((item) => item.id === targetId);
+  if (from < 0 || target < 0 || from === target) return items;
+  const source = items[from];
+  if (source.indented) {
+    if (!items[target].indented || parentIndex(items, from) !== parentIndex(items, target)) return items;
+    return moveItem(items, id, target - from);
+  }
+  const anchor = parentIndex(items, target);
+  if (anchor < 0 || anchor === from || items[anchor].done !== source.done) return items;
+  const end = checklistGroupEnd(items, from);
+  const next = [...items];
+  const group = next.splice(from, end - from);
+  const insertAt = anchor < from ? anchor : checklistGroupEnd(items, anchor) - group.length;
+  next.splice(insertAt, 0, ...group);
+  return next;
+}
+
+export function removeChecklistItem(items: ChecklistItem[], id: string): ChecklistItem[] {
+  const index = items.findIndex((item) => item.id === id);
+  if (index < 0) return items;
+  return items.flatMap((item, i) => i === index ? [] :
+    [i === index + 1 && !items[index].indented && item.indented ? { ...item, indented: false } : item]);
 }

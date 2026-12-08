@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Image, LayoutAnimation, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router, useNavigation } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { ActivityIndicator, Appbar, Avatar, Button, Dialog, Portal, Searchbar, Text, TextInput } from 'react-native-paper';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NoteCard } from '../components/note-card';
@@ -153,7 +154,7 @@ export default function NotesScreen() {
     try { await setNoteTrashed(uuid, operation === 'trash'); await refresh(); }
     catch { setError('Could not update trash. Try again.'); }
   }, [refresh]);
-  const drawer = <NavigationDrawer visible={menu} section={section} labels={labels} onClose={() => setMenu(false)}
+  const drawer = <NavigationDrawer visible={menu} overlay={overlayDrawer} section={section} labels={labels} onClose={() => setMenu(false)}
     onAddLabel={() => { setLabelName(''); setLabelError(''); setAddingLabel(true); }}
     onSelect={(destination) => {
       if (destination === 'settings') { setMenu(false); router.push('/settings'); }
@@ -161,7 +162,12 @@ export default function NotesScreen() {
     }} />;
 
   return (
-    <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
+     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
+       {overlayDrawer && menu && <>
+         <StatusBar style="light" />
+         <View pointerEvents="none" style={[styles.systemEdge, { top: 0, height: insets.top, backgroundColor: theme.colors.backdrop }]} />
+         <View pointerEvents="none" style={[styles.systemEdge, { bottom: 0, height: insets.bottom, backgroundColor: theme.colors.backdrop }]} />
+       </>}
       <View style={styles.workspace}>
        {!overlayDrawer && drawer}
        <View style={styles.main} importantForAccessibility={overlayDrawer && menu ? 'no-hide-descendants' : 'auto'}>
@@ -221,8 +227,8 @@ export default function NotesScreen() {
        </View>}
        </View>
        {overlayDrawer && menu && <Pressable accessibilityLabel="Close navigation menu" accessibilityRole="button"
-         onPress={() => setMenu(false)} style={[StyleSheet.absoluteFill, { backgroundColor: '#0006' }]} />}
-       {overlayDrawer && <View pointerEvents={menu ? 'auto' : 'none'} style={styles.overlay}>
+         onPress={() => setMenu(false)} style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.backdrop, zIndex: 1 }]} />}
+       {overlayDrawer && <View pointerEvents={menu ? 'auto' : 'none'} style={[styles.overlay, { width: Math.min(320, width * 0.8) }]}>
          {drawer}
        </View>}
        </View>
@@ -267,5 +273,6 @@ const styles = StyleSheet.create({
   workspace: { flex: 1, flexDirection: 'row', overflow: 'hidden' },
   main: { flex: 1, minWidth: 0, overflow: 'hidden' },
   grid: { flex: 1 },
-  overlay: { position: 'absolute', top: 0, bottom: 0, left: 0 },
+  overlay: { position: 'absolute', top: 0, bottom: 0, left: 0, zIndex: 2 },
+  systemEdge: { position: 'absolute', left: 0, right: 0, zIndex: 1 },
 });

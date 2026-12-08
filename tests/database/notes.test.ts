@@ -32,13 +32,14 @@ it('filters by label across active and archived notes and preserves formatting',
   await createLabel(' Work ', '#123456', db);
   const [label] = await getLabels(db);
   expect(label).toMatchObject({ name: 'Work', color: '#123456' });
-  const formats = { body: { bold: true, color: '#123456' } };
+  const formats = { body: { bold: true, color: '#123456' }, 'paragraph:1': { italic: true } };
   const id = await createNote({ title: 'Archived work', body: 'Private text', labelId: label.id, formats }, db);
   await setNoteFlag(id, 'archived', true, db);
   await createNote({ title: 'Unlabeled work', body: '' }, db);
   const notes = await getNotes({ labelId: label.id }, 'work', 0, db);
   expect(notes.map((note) => note.uuid)).toEqual([id]);
   expect(notes[0].formats?.body).toEqual(formats.body);
+  expect(notes[0].formats?.['paragraph:1']).toEqual(formats['paragraph:1']);
   expect((await getNote(id, db))?.formats).toEqual(formats);
 });
 

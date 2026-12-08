@@ -8,9 +8,9 @@ module.exports = defineConfig([
     files: ['src/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-globals': ['error',
-        { name: 'fetch', message: 'Network access requires a reviewed Seed Cloud adapter. See docs/privacy.md.' },
-        { name: 'XMLHttpRequest', message: 'Only Seed Cloud may be contacted.' },
-        { name: 'WebSocket', message: 'Only Seed Cloud may be contacted.' }
+        { name: 'fetch', message: 'Use only the reviewed sync and release adapters. See docs/privacy.md.' },
+        { name: 'XMLHttpRequest', message: 'Use only the reviewed sync and release adapters.' },
+        { name: 'WebSocket', message: 'WebSockets are not part of the network policy.' }
       ]
     }
   }

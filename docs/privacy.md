@@ -1,12 +1,17 @@
 # Privacy and network boundaries
 
+Pomelo is local-first. The network policy permits only the sync, release-note
+and update connections described below. Permission in this policy does not
+mean a feature is available in the current app.
+
 ## Current behavior
 
-The app stays local unless the user explicitly enables Seed Cloud in Settings.
-The client implements Seed account sign-in and foreground note sync, but requires
-the separately deployed backend described in `docs/seed-cloud.md`. There are no
-analytics, crash uploaders, third-party services, remote fonts or update feeds.
-Notes remain in SQLite and opted-in note data is also uploaded to Seed Cloud.
+Pomelo stores notes locally by default. It contacts the selected sync server
+after opt-in, GitHub when the user opens release notes or manually checks for
+updates, and GitHub automatically only if Android updates are enabled.
+Sync requires the compatible backend described in `docs/seed-cloud.md`.
+In-app updates require an official production-signed build. There are no
+analytics, crash uploaders or remote fonts.
 User-selected background images are copied into private
 app storage using the system image picker; they are never uploaded. Bundled
 Pomelo artwork is local. Removing a background does not immediately erase its
@@ -27,19 +32,39 @@ Development tools (npm and Expo/Metro) may use the network. Their traffic is not
 application data traffic. Production privacy claims must be verified against a
 release build, not Expo Go.
 
-## Optional Seed Cloud access
+## Optional sync: Seed Cloud or your own Supabase
 
-`src/cloud/network-policy.ts` permits only the exact official Seed Cloud HTTPS
-origin, three Pomelo RPCs and narrow Auth endpoints. It rejects URL credentials,
-alternate ports/hosts, fragments, unknown paths and queries other than exact Auth
-grant/local-logout parameters. `src/cloud/transport.ts` is the sole transport.
+Users may choose Seed Cloud or provide the HTTPS origin of a compatible
+Supabase instance they trust. Using either service requires explicit consent
+before the first connection. Before sign-in or upload, show the selected host
+and explain that it receives the credentials or session material used to sign
+in there and the note data chosen for sync. The server operator can read synced
+notes; Pomelo does not provide end-to-end encryption.
+
+A custom instance must provide compatible Pomelo sync endpoints and per-user
+access controls. Accept a public publishable key, never a service-role key.
+Allow only the confirmed HTTPS origin and the required Auth and Pomelo RPC
+paths. A server setting is not permission to contact arbitrary URLs. Do not
+follow redirects. Bind sessions and sync state to the exact origin and account;
+never send Seed Cloud credentials or tokens to a custom host or reuse a custom
+session with another server. A notebook stays bound to its first server and
+account even after sign-out. The app does not transfer it to another server.
+Users can turn sync off without losing their local notes.
+
+### Sync transport
+
+`src/cloud/network-policy.ts` permits only the exact official or user-confirmed
+HTTPS origin, narrow Auth endpoints, and the Pomelo RPCs. It rejects URL
+credentials, alternate ports/hosts, fragments, unknown paths and queries other
+than exact Auth grant/local-logout parameters. `src/cloud/transport.ts` is the
+sole sync transport. The Seed account profile RPC is not used for custom servers.
 
 The transport requires explicit opt-in, validates every request, uses Expo's
 streaming fetch, rejects redirects (`redirect: 'error'`), omits ambient cookies,
 and enforces a 15-second timeout and 2 MB streamed response limit. It never logs
 payloads. Avatars are own-account processed PNG data, not remotely loaded URLs.
 Native refresh tokens use SecureStore; web sessions are memory-only. Sign-out
-disables restoration and retains local notes. No arbitrary URL setting.
+disables restoration and retains local notes.
 OS-level egress isolation is not supplied by Expo or Android's INTERNET
 permission; platform enforcement and traffic inspection remain release work.
 ESLint restrictions deter accidental fetch/WebSocket usage but cannot police
@@ -60,6 +85,33 @@ modify or deploy that backend. No E2EE is implemented; cloud plaintext access is
 disclosed before opt-in. Imported images, device preferences, labels, text
 styles, checklist indentation and recoverable Trash are not synced. Permanent
 deletion uses the existing sync tombstone when sync is enabled.
+
+## GitHub release notes and Android updates
+
+- **Release notes.** When a user opens a release-notes view, Pomelo may fetch
+  public release metadata and notes for the official `SeedWorksLab/Pomelo`
+  and `SeedWorksLab/Grape` repositories through GitHub’s HTTPS releases API.
+  Treat release text as untrusted; do not load images, embeds or arbitrary links
+  from it automatically. Grape is a read-only release-notes source, not a source
+  of Pomelo updates.
+- **Automatic updates.** Users may opt in separately to periodic checks,
+  automatic download and installation handoff for newer official Pomelo Android
+  APKs. Show download and install progress in the app or a system notification.
+  Users can cancel a download, disable future automatic checks, and decline
+  Android’s installation prompts. Respect Android permissions and confirmation;
+  never bypass its installer checks. No Seed account is required.
+- **Trusted packages only.** Pin the Pomelo release repository, the expected
+  Android package (`lab.seedworks.pomelo`) and a trusted production signer.
+  Verify the package, signer and newer version before handing it to Android.
+  A public or debug signing key is not a trusted production signer. Allow only
+  the official HTTPS release and approved GitHub asset hosts; validate each
+  necessary asset redirect explicitly. Bound check frequency, download size,
+  timeouts and retries. Do not install APKs from a user-supplied URL.
+- **No notebook or account data goes to GitHub.** Requests contain only what is
+  needed to look up public releases or download the APK. No GitHub token,
+  cookies, Seed or Supabase credentials, note data, or stable device identifiers
+  are sent by Pomelo. GitHub receives ordinary connection information such as
+  the request’s IP address.
 
 ## Cross-app exchange
 

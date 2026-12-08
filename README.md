@@ -5,6 +5,10 @@
 Private, local-first notes from **SeedWorks Lab**. A minimal, Google-free
 alternative to Keep, with room for future playful features.
 
+Android downloads: [GitHub Releases](https://github.com/SeedWorksLab/Pomelo/releases).
+The [Pomelo download page on SeedWorks](https://seedworkslab.de/apps/pomelo/#downloads)
+is pending publication; use GitHub Releases until it is live.
+
 ## Getting started
 
 Node.js 22.13+ and npm are required (repository tests use Node's built-in SQLite).
@@ -39,8 +43,11 @@ Optional Seed Cloud sign-in/sync and sidebar profiles are implemented on the
 client, pending backend deployment and release verification. See
 [setup and merge behavior](docs/seed-cloud.md) and the
 [backend SQL handoff](release-plans/seed-cloud-backend.md).
-Cross-app exchange and sharing are not implemented. No analytics, arbitrary remote
-assets, Google APIs or app update checks.
+Cross-app exchange and sharing are not implemented. No analytics, arbitrary
+remote assets or Google APIs. Settings supports optional [custom Supabase
+sync](docs/seed-cloud.md#set-up-your-own-supabase-instance), GitHub release notes,
+and [in-app updates](docs/android-updates.md) in official production-signed
+Android builds. See the [privacy policy](docs/privacy.md) for what is sent.
 SQLite is not encrypted by Pomelo; this is an early foundation, not a production
 security guarantee or a backup system.
 
@@ -74,13 +81,13 @@ checks and web export, regenerates `android/`, builds the APK, and commits,
 tags and pushes the release. `seed` stages the versioned APK, checksums and
 notes under `build/releases/`. Review the draft before publishing.
 
-The universal APK is for manual sideloading. Like Grape, it builds SQLite
-from source for the included Android architectures and uses Expo’s default
-debug signing key. Release builds use the SeedWorks R8 minification, resource
+The universal APK supports manual sideloading and builds SQLite from source for
+the included Android architectures. Unconfigured builds use Expo’s debug
+signing key; [configure production signing](docs/android-updates.md#release-maintainer-setup)
+for official builds that support automatic updates. Release builds use the SeedWorks R8 minification, resource
 shrinking and compressed native-library settings, persisted through Expo prebuild
 by `plugins/with-small-apks.js`. They produce one universal APK (no ABI splits);
 the release workflow rejects APKs of 100 MB (100,000,000 bytes) or larger.
-Production distribution needs a stable private signing key.
 
 See [product scope](PRODUCT.md), [privacy boundaries](docs/privacy.md),
 [cloud roadmap](docs/seed-cloud.md), [theme rules](theme.md), and

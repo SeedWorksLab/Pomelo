@@ -1,7 +1,7 @@
 import { SeedCloudClient } from '../../src/cloud/client';
 import { cloudRequest, CloudHttpError, CloudResponseLimitError } from '../../src/cloud/transport';
-import { readRefreshToken, removeRefreshToken, storeRefreshToken } from '../../src/cloud/session-storage';
-import { applyRemotePage, bindCloudOwner, getCloudState, getPendingNotes, setCloudEnabled } from '../../src/database/cloud-sync';
+import { readCustomSession, readRefreshToken, removeRefreshToken, storeCustomSession, storeRefreshToken } from '../../src/cloud/session-storage';
+import { applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, setCloudEnabled } from '../../src/database/cloud-sync';
 import type { SyncNote } from '../../src/cloud/sync-model';
 
 jest.mock('../../src/cloud/transport', () => ({
@@ -14,9 +14,10 @@ jest.mock('../../src/cloud/transport', () => ({
 }));
 jest.mock('../../src/cloud/session-storage', () => ({
   readRefreshToken: jest.fn(), removeRefreshToken: jest.fn(), storeRefreshToken: jest.fn(),
+  readCustomSession: jest.fn(), removeCustomSession: jest.fn(), storeCustomSession: jest.fn(),
 }));
 jest.mock('../../src/database/cloud-sync', () => ({
-  applyRemotePage: jest.fn(), bindCloudOwner: jest.fn(), getCloudState: jest.fn(), getPendingNotes: jest.fn(), setCloudEnabled: jest.fn(),
+  applyRemotePage: jest.fn(), bindCloudOwner: jest.fn(), getBoundOrigin: jest.fn(), getCloudState: jest.fn(), getPendingNotes: jest.fn(), setCloudEnabled: jest.fn(),
 }));
 const owner = '928d18a6-39fa-4e21-a2ab-071d493a6729';
 const session = {
@@ -35,6 +36,7 @@ beforeEach(() => {
   jest.useFakeTimers({ now: new Date('2026-11-23T12:00:00.000Z') });
   client = new SeedCloudClient();
   jest.mocked(getCloudState).mockResolvedValue({ owner, cursor: 0, enabled: 1 });
+  jest.mocked(getBoundOrigin).mockResolvedValue(null);
   jest.mocked(getPendingNotes).mockResolvedValue([]);
   jest.mocked(applyRemotePage).mockResolvedValue(false);
   http.mockImplementation(async (path) => {
@@ -159,4 +161,23 @@ it('does not restore a disabled notebook even when a stale keychain credential r
   await client.restore();
   expect(readRefreshToken).not.toHaveBeenCalled();
   expect(http).not.toHaveBeenCalled();
+});
+
+const custom = { origin: 'https://project.example.test', publishableKey: 'sb_publishable_abcdefghijklmnopqrstuvwxyz' };
+it('binds custom sign-in to the given origin and stores no Seed Cloud session', async () => {
+  await client.signIn('person@example.test', 'secret', true, custom);
+  expect(bindCloudOwner).toHaveBeenCalledWith(owner, custom.origin);
+  expect(storeCustomSession).toHaveBeenCalledWith(custom, 'test-refresh');
+  expect(storeRefreshToken).not.toHaveBeenCalled();
+  expect(http.mock.calls.every((call) => call[5] === custom || call[5]?.origin === custom.origin)).toBe(true);
+  expect(http.mock.calls.some(([path]) => path.endsWith('pomelo_profile'))).toBe(false);
+});
+it('does not send credentials to a different server after binding or restoring', async () => {
+  jest.mocked(getBoundOrigin).mockResolvedValue('https://original.example.test');
+  await client.signIn('person@example.test', 'secret', true, custom);
+  expect(http).not.toHaveBeenCalled();
+  jest.mocked(readCustomSession).mockResolvedValue({ ...custom, refreshToken: 'stale' });
+  await client.restore();
+  expect(http).not.toHaveBeenCalled();
+  expect(readRefreshToken).not.toHaveBeenCalled();
 });

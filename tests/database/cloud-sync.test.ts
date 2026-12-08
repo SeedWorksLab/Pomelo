@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { MIGRATIONS } from '../../src/database/migrations';
 import { getDatabase } from '../../src/database/database';
-import { applyRemotePage, bindCloudOwner, getCloudState, getPendingNotes } from '../../src/database/cloud-sync';
+import { applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes } from '../../src/database/cloud-sync';
 import { createNote, deleteNote, getNote, moveNote, saveNoteDraft, setNoteFlag, updateNote } from '../../src/database/notes';
 
 jest.mock('../../src/database/database', () => ({ getDatabase: jest.fn() }));
@@ -26,6 +26,14 @@ beforeEach(() => {
   jest.mocked(getDatabase).mockResolvedValue(db);
 });
 afterEach(() => { sqlite.close(); jest.useRealTimers(); });
+
+it('binds the notebook journal to both account and exact server', async () => {
+  await bindCloudOwner(owner, 'https://custom.example.test');
+  expect(await getBoundOrigin()).toBe('https://custom.example.test');
+  await expect(bindCloudOwner(owner)).rejects.toThrow('original server');
+  await expect(bindCloudOwner('different', 'https://custom.example.test')).rejects.toThrow('original server');
+  await expect(bindCloudOwner(owner, 'https://custom.example.test')).resolves.toBeUndefined();
+});
 
 async function seed() {
   await bindCloudOwner(owner);
@@ -163,7 +171,7 @@ it('never exposes uncommitted transaction data to readers or outgoing snapshots'
 });
 it('prevents cross-account uploads and refuses in-flight application after opt-out', async () => {
   const { uuid, note } = await seed();
-  await expect(bindCloudOwner('another-account')).rejects.toThrow('another Seed account');
+  await expect(bindCloudOwner('another-account')).rejects.toThrow('another account');
   await expect(applyRemotePage(owner, [{ revision: 2, note: { ...note, body: 'new' } }], 2, [], () => false)).rejects.toThrow();
   expect(await getNote(uuid)).toMatchObject({ body: 'Text' });
   expect((await getCloudState()).owner).toBe(owner);

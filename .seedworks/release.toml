@@ -66,4 +66,4 @@ path = "android/app/build/outputs/apk/release/app-release.apk"
 name = "pomelo-{version}.apk"
 build_steps = ["Build universal APK", "Verify APK size"]
 platform = "Android"
-purpose = "Universal APK for manual sideloading, signed with the Expo debug keystore."
+purpose = "Universal Android APK. In-app updates require production signing."

@@ -76,4 +76,10 @@ export const MIGRATIONS = [
       CREATE INDEX notes_label_idx ON notes(label_id) WHERE deleted_at IS NULL AND trashed_at IS NULL;
     `,
   },
+  {
+    id: 5,
+    description: 'Bind the sync journal to an exact backend origin',
+    sql: `ALTER TABLE cloud_state ADD COLUMN sync_origin TEXT;
+      UPDATE cloud_state SET sync_origin = 'https://qslmlcvskctvyngofipe.supabase.co' WHERE owner IS NOT NULL;`,
+  },
 ] as const;

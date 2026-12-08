@@ -3,6 +3,7 @@ import { getDatabase } from './database';
 import { serializeWrite } from './write-queue';
 import { mergeNotes, type PendingNote, type RemoteNote, type SyncNote } from '../cloud/sync-model';
 import { parseSyncNote } from '../cloud/validation';
+import { SEED_CLOUD_ORIGIN } from '../cloud/network-policy';
 
 interface StoredNoteRow {
   uuid: string; title: string; body: string; pinned: number; archived: number;
@@ -41,12 +42,17 @@ export async function setCloudEnabled(enabled: boolean): Promise<void> {
 }
 
 /** A device notebook is bound once. Signing out never uploads it to a different account. */
-export async function bindCloudOwner(owner: string): Promise<void> {
+export function getBoundOrigin(): Promise<string | null> {
+  return serializeWrite(async () => (await (await getDatabase()).getFirstAsync<{ sync_origin: string | null }>(
+    'SELECT sync_origin FROM cloud_state WHERE id = 1'))?.sync_origin ?? null);
+}
+
+export async function bindCloudOwner(owner: string, origin = SEED_CLOUD_ORIGIN): Promise<void> {
   await serializeWrite(async () => {
     const db = await getDatabase();
-    await db.runAsync('UPDATE cloud_state SET owner = ? WHERE id = 1 AND (owner IS NULL OR owner = ?)', owner, owner);
-    const state = await readState(db);
-    if (state.owner !== owner) throw new Error('This notebook belongs to another Seed account. Sign in with its original account.');
+    const result = await db.runAsync(`UPDATE cloud_state SET owner = ?, sync_origin = ?
+      WHERE id = 1 AND ((owner IS NULL AND sync_origin IS NULL) OR (owner = ? AND sync_origin = ?))`, owner, origin, owner, origin);
+    if (result.changes !== 1) throw new Error('This notebook is bound to another account. Sign in with its original server and account.');
   });
 }
 

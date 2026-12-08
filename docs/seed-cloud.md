@@ -11,8 +11,8 @@ client in a release.
 
 Set `EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY` from `.env.example` and rebuild.
 Only `sb_publishable_…` keys are accepted. This is a public API identifier, never
-a service key or account token. The HTTPS project origin is hardcoded and cannot
-be configured to another server. Rebuild native apps after installing
+a service key or account token. The Seed Cloud option always uses the official
+origin; the separate Custom Supabase option never uses Seed credentials. Rebuild native apps after installing
 `expo-secure-store`; an old installed development binary lacks this module.
 
 Settings provides explicit upload consent and Seed email/password sign-in using
@@ -20,13 +20,32 @@ the existing shared Seed Auth project. No third-party identity provider, account
 creation, password recovery, OAuth registration, usage reporting or sharing is
 implemented. Manage the account separately in the Seed account portal.
 
+## Set up your own Supabase instance
+
+1. Generate a standalone migration using `node scripts/export-custom-supabase.js`.
+   Review it and apply it to a Supabase project you administer. The migration
+   installs the same account-isolated sync RPCs without the Seed app registry
+   and profile tables. No hosted resources are modified by this repository.
+2. Expose `pomelo` in the project’s Data API schemas. Keep the migration’s RLS
+   and grants intact. Enable email/password Auth and provision your account.
+3. In **Settings → Account → Custom Supabase**, enter the project’s HTTPS
+   origin and its `sb_publishable_…` key. Do not enter a service-role key. Check
+   the displayed server and upload notice before opting in, then sign in with
+   the account from that project. Browser sync additionally needs the standard
+   Data API/Auth CORS configuration for your Pomelo web origin.
+
+A notebook already synced to Seed Cloud or another Supabase project cannot be
+rebound in place. Sign-out keeps local notes but does not reset the sync journal
+or transfer its history. Use a notebook that hasn’t been linked to another
+server for first-time custom setup.
+
 ## Persistence and safety
 
 - SQLite remains authoritative. A migration installs insert/update triggers and
   journals existing notes, including tombstones. A successful local save does
   not depend on network or authentication.
-- The first successful account binding is permanent for this device notebook.
-  Another account is refused, even after sign-out. Account switching with separate
+- The first successful server-and-account binding is permanent for this device notebook.
+  Another server or account is refused, even after sign-out. Switching with separate
   notebooks/export is future work; no destructive reset control is provided.
 - Native refresh tokens use SecureStore, with device-only/unlocked keychain
   accessibility. Access tokens stay in memory; passwords are not persisted.

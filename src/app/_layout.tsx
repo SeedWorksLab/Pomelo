@@ -7,11 +7,12 @@ import { PaperProvider } from 'react-native-paper';
 import { useSystemTheme } from '../theme';
 import { PreferencesProvider } from '../theme/preferences';
 import { CloudProvider } from '../cloud/provider';
+import { UpdateProvider } from '../integrations/update-provider';
 
 export const unstable_settings = { anchor: 'index' };
 
 export default function RootLayout() {
-  return <PreferencesProvider><CloudProvider><AppLayout /></CloudProvider></PreferencesProvider>;
+  return <PreferencesProvider><CloudProvider><UpdateProvider><AppLayout /></UpdateProvider></CloudProvider></PreferencesProvider>;
 }
 
 function AppLayout() {

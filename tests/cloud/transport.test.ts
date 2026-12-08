@@ -72,3 +72,15 @@ it('cancels requests after the bounded timeout', async () => {
   await jest.advanceTimersByTimeAsync(15_000);
   await result;
 });
+
+it('uses only the selected host and custom key, without falling back to the Seed key', async () => {
+  const origin = 'https://self-hosted.example.test';
+  const publishableKey = 'sb_publishable_custom-key-for-transport-1234567890';
+  fetchMock.mockResolvedValue(response([], { url: `${origin}${path}` }));
+  await cloudRequest(path, { p_cursor: 0 }, 'custom-token', new AbortController().signal, true, { origin, publishableKey });
+  expect(fetchMock).toHaveBeenCalledWith(`${origin}${path}`, expect.objectContaining({
+    credentials: 'omit', redirect: 'error', headers: expect.objectContaining({ apikey: publishableKey, Authorization: 'Bearer custom-token' }),
+  }));
+  await expect(cloudRequest('//wrong.example.test', {}, null, new AbortController().signal, true, { origin, publishableKey })).rejects.toThrow();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});

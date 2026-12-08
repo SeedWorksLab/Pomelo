@@ -11,6 +11,7 @@ export type NoteSection = 'notes' | 'archive' | 'trash' | `label:${string}`;
 
 interface Props {
   visible: boolean;
+  overlay?: boolean;
   section: NoteSection;
   labels: Label[];
   onAddLabel: () => void;
@@ -18,7 +19,7 @@ interface Props {
   onSelect: (destination: NoteSection | 'settings') => void;
 }
 
-export function NavigationDrawer({ visible, section, labels, onAddLabel, onClose, onSelect }: Props) {
+export function NavigationDrawer({ visible, overlay = false, section, labels, onAddLabel, onClose, onSelect }: Props) {
   const theme = useAppTheme();
   const cloud = useCloud();
   const navigation = useNavigation();
@@ -52,7 +53,7 @@ export function NavigationDrawer({ visible, section, labels, onAddLabel, onClose
     return () => listener.remove();
   }, [navigation, onClose, visible]);
 
-  return <Animated.View style={{ width: animatedWidth, overflow: 'hidden' }}
+  return <Animated.View style={{ width: overlay ? drawerWidth : animatedWidth, flex: overlay ? 1 : undefined, overflow: 'hidden' }}
     pointerEvents={visible ? 'auto' : 'none'} accessibilityElementsHidden={!visible}
     importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
     {(visible || mounted) && <Animated.View style={[styles.drawer, {

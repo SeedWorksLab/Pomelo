@@ -17,6 +17,9 @@ jest.mock('expo/config-plugins', () => ({
 it('uses supplied local branding and disables Android automatic backups and runtime updates', () => {
   expect(config.expo.icon).toBe('./assets/pomelo-logo.jpg');
   expect(existsSync(resolve(config.expo.icon))).toBe(true);
+  expect(config.expo.plugins).toContainEqual(['expo-splash-screen', expect.objectContaining({ image: './assets/pomelo-splash.png' })]);
+  expect(existsSync(resolve('assets/pomelo-splash.png'))).toBe(true);
+  expect(config.expo.android.softwareKeyboardLayoutMode).toBe('resize');
   expect(config.expo.android.allowBackup).toBe(false);
   expect(config.expo.updates.enabled).toBe(false);
   expect(config.expo.android.blockedPermissions).toEqual(expect.arrayContaining([

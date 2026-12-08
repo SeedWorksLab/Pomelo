@@ -22,12 +22,15 @@ Sibling repositories are read-only references, never targets of this repo's work
 ## Privacy and safety
 
 - No ads, analytics, telemetry, crash reporting, Google SDKs, AI providers,
-  remote assets, URL previews, GitHub update feeds or arbitrary internet access.
-- Only Seed Cloud may eventually receive requests, after explicit user consent.
-  No live cloud transport or auth is implemented yet; do not imply otherwise.
-- Future network adapters must enforce exact HTTPS origins, paths, no redirects,
-  bounded time/size, and no credential leakage. Lint restrictions are guardrails,
-  not an OS firewall. See `docs/privacy.md`.
+  remote note assets, URL previews or arbitrary internet access.
+- Permitted connections: optional Seed Cloud or an explicitly configured
+  Supabase instance for sync; scoped GitHub release-note reads for Pomelo and
+  Grape; and optional Android updates from official Pomelo releases. See
+  `docs/privacy.md` for consent, isolation, and release verification requirements.
+- Network adapters must enforce exact HTTPS origins and paths, bounded time and
+  size, and credential isolation. Do not follow redirects automatically; only
+  vetted GitHub APK asset hops may be validated and followed explicitly. Lint
+  restrictions are guardrails, not an OS firewall.
 - Do not log note content, credentials or tokens. Never put tokens in SQLite,
   public Expo configuration, backups or source control. Never ship service keys.
 - Cross-app integration is opt-in, minimal and revocable. No reading sibling

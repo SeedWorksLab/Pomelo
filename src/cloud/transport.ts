@@ -1,5 +1,5 @@
 import { fetch as expoFetch } from 'expo/fetch';
-import { assertSeedCloudRequest, SEED_CLOUD_ORIGIN } from './network-policy';
+import { assertSeedCloudRequest, SEED_CLOUD_ORIGIN, type CustomCloud } from './network-policy';
 
 export class CloudHttpError extends Error {
   constructor(public readonly status: number) { super(`Seed Cloud request failed (${status}).`); }
@@ -9,13 +9,13 @@ export class CloudResponseLimitError extends Error {
 }
 export const cloudConfigured = () => /^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(process.env.EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY ?? '');
 
-/** This is the only HTTP transport. Credentials never enter URLs or error text. */
+/** This is the only sync HTTP transport. Credentials never enter URLs or error text. */
 export async function cloudRequest(
-  path: string, body: unknown, token: string | null, signal: AbortSignal, consent: boolean,
+  path: string, body: unknown, token: string | null, signal: AbortSignal, consent: boolean, custom?: CustomCloud,
 ): Promise<unknown> {
-  if (!cloudConfigured()) throw new Error('Seed Cloud is not configured in this build.');
-  const url = `${SEED_CLOUD_ORIGIN}${path}`;
-  assertSeedCloudRequest(url, consent);
+  if (!custom && !cloudConfigured()) throw new Error('Seed Cloud is not configured in this build.');
+  const url = `${custom?.origin ?? SEED_CLOUD_ORIGIN}${path}`;
+  assertSeedCloudRequest(url, consent, custom);
   if (signal.aborted) throw new Error('Cloud access stopped.');
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -26,7 +26,7 @@ export async function cloudRequest(
       method: 'POST', redirect: 'error', credentials: 'omit',
       signal: controller.signal,
       headers: {
-        apikey: process.env.EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY!,
+        apikey: custom?.publishableKey ?? process.env.EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY!,
         'Content-Type': 'application/json',
         'Cache-Control': 'no-store',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),

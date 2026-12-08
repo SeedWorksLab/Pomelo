@@ -7,6 +7,8 @@ import { useAppTheme } from '../theme';
 import type { Preferences } from '../database/preferences';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CloudSettings } from '../components/cloud-settings';
+import { ReleaseNotes } from '../components/release-notes';
+import { UpdateSettings } from '../components/update-settings';
 
 export default function SettingsScreen() {
   const { preferences, error: loadError, update } = usePreferences();
@@ -28,11 +30,13 @@ export default function SettingsScreen() {
   };
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1 }}>
   <ScrollView contentContainerStyle={{ padding: theme.spacing[4], gap: theme.spacing[4] }}>
-    {!page && (['account', 'appearance', 'about'] as const).map((section) => <List.Item key={section}
-      title={section[0].toUpperCase() + section.slice(1)}
+    {!page && (['account', 'appearance', 'releases', 'updates', 'about'] as const).map((section) => <List.Item key={section}
+      title={{ account: 'Account', appearance: 'Appearance', releases: 'Release notes', updates: 'Android updates', about: 'About' }[section]}
       right={(props) => <List.Icon {...props} icon="chevron-right" />}
       onPress={() => router.push({ pathname: '/settings', params: { page: section } })} />)}
     {page === 'account' && <CloudSettings />}
+    {page === 'releases' && <ReleaseNotes />}
+    {page === 'updates' && <UpdateSettings />}
     {page === 'appearance' && <>
     <Text variant="titleMedium">Theme</Text>
     <SegmentedButtons value={preferences.mode} onValueChange={(mode) => void save({ ...preferences, mode: mode as Preferences['mode'] })}
