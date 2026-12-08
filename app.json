@@ -8,7 +8,7 @@
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "lab.seedworks.pomelo",
-      "versionCode": 1,
+      "versionCode": 2,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
@@ -22,13 +22,28 @@
         "android.permission.VIBRATE"
       ]
     },
-    "web": { "favicon": "./assets/pomelo-logo.jpg" },
-    "plugins": ["expo-router", "expo-sqlite", ["expo-image-picker", {
-      "photosPermission": false,
-      "cameraPermission": false,
-      "microphonePermission": false
-    }], "./plugins/with-private-image-picker", "expo-secure-store"],
-    "updates": { "enabled": false },
-    "experiments": { "typedRoutes": true }
+    "web": {
+      "favicon": "./assets/pomelo-logo.jpg"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": false,
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      "./plugins/with-private-image-picker",
+      "expo-secure-store"
+    ],
+    "updates": {
+      "enabled": false
+    },
+    "experiments": {
+      "typedRoutes": true
+    }
   }
 }
