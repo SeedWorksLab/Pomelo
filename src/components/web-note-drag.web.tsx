@@ -1,10 +1,6 @@
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-
-interface Props {
-  children: ReactNode;
-  onDrop: (x: number, y: number) => Promise<void>;
-}
+import type { WebNoteDragProps } from './web-note-drag';
 
 interface Drag {
   pointerId: number;
@@ -17,7 +13,7 @@ interface Drag {
   dy: number;
 }
 
-export function WebNoteDrag({ children, onDrop }: Props) {
+export function WebNoteDrag({ children, onDrop, onHover, onCancel }: WebNoteDragProps) {
   const pending = useRef<Drag | null>(null);
   const suppressClick = useRef(false);
   const saving = useRef(false);
@@ -37,6 +33,7 @@ export function WebNoteDrag({ children, onDrop }: Props) {
     suppressClick.current = true;
     pending.current = next;
     setDrag(next);
+    onHover(event.clientX, event.clientY);
     event.preventDefault();
   };
 
@@ -47,12 +44,18 @@ export function WebNoteDrag({ children, onDrop }: Props) {
     if (!suppressClick.current) return;
     saving.current = true;
     try {
-      // Client coordinates match measureInWindow, including on a scrolled page.
       await onDrop(event.clientX, event.clientY);
     } finally {
       saving.current = false;
       if (mounted.current) setDrag(null);
     }
+  };
+
+  const cancel = (event: PointerEvent<HTMLDivElement>) => {
+    if (pending.current?.pointerId !== event.pointerId) return;
+    pending.current = null;
+    setDrag(null);
+    onCancel();
   };
 
   return <div
@@ -73,10 +76,8 @@ export function WebNoteDrag({ children, onDrop }: Props) {
       if (suppressClick.current && pending.current) event.currentTarget.setPointerCapture(event.pointerId);
     }}
     onPointerUp={(event) => { void finish(event); }}
-    onPointerCancel={() => { pending.current = null; setDrag(null); }}
-    onLostPointerCapture={() => {
-      if (pending.current) { pending.current = null; setDrag(null); }
-    }}
+    onPointerCancel={cancel}
+    onLostPointerCapture={cancel}
     onClickCapture={(event) => {
       if (suppressClick.current) { event.preventDefault(); event.stopPropagation(); }
     }}
@@ -85,7 +86,7 @@ export function WebNoteDrag({ children, onDrop }: Props) {
     <div style={{ opacity: drag ? 0.25 : 1 }}>{children}</div>
     {drag && createPortal(<div aria-hidden style={{
       position: 'fixed', left: drag.left + drag.dx, top: drag.top + drag.dy,
-      width: drag.width, zIndex: 10000, pointerEvents: 'none', userSelect: 'none',
+      width: drag.width, zIndex: 10000, pointerEvents: 'none', userSelect: 'none', opacity: 0.65,
     }}>{children}</div>, document.body)}
   </div>;
 }

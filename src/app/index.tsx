@@ -1,29 +1,33 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, LayoutAnimation, StyleSheet, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useNavigation } from 'expo-router';
 import { ActivityIndicator, Appbar, Button, FAB, Menu, Searchbar, Text } from 'react-native-paper';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NoteCard } from '../components/note-card';
 import { NavigationDrawer } from '../components/navigation-drawer';
+import { useNoteDropPreview } from '../components/use-note-drop-preview';
+import { useReducedMotion } from '../components/use-reduced-motion';
 import { getNotes, moveNote, setNoteFlag } from '../database/notes';
 import { NOTE_LIMITS, type NotePreview } from '../models/note';
 import { useAppTheme } from '../theme';
-import { findDropTarget, planNoteMove, type CardBounds } from '../services/note-order';
+import { planNoteMove } from '../services/note-order';
 import { getNoteGridLayout } from '../services/note-grid';
 import { onNotesChanged } from '../services/note-events';
 
 export default function NotesScreen() {
   const theme = useAppTheme();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState(false);
   const [adding, setAdding] = useState(false);
   const moving = useRef(false);
-  const cards = useRef(new Map<string, View>());
   const [search, setSearch] = useState('');
   const [section, setSection] = useState<'notes' | 'archive'>('notes');
   const [notes, setNotes] = useState<NotePreview[]>([]);
+  const { gridRef, register, hover, layoutChanged, cancel, release, preview, dragging } = useNoteDropPreview(notes);
+  const reducedMotion = useReducedMotion();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -31,33 +35,34 @@ export default function NotesScreen() {
   const paging = useRef(false);
   const [gridWidth, setGridWidth] = useState(0);
   const grid = getNoteGridLayout(gridWidth, theme.spacing[2], theme.spacing[1]);
+  const cardDisplay = useMemo(() => ({ width: grid.cardWidth, preview, reducedMotion }), [grid.cardWidth, preview, reducedMotion]);
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(query), 200);
     return () => clearTimeout(timer);
   }, [query]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(() => {
     const current = ++request.current;
-    paging.current = false;
-    setLoading(true);
-    setError(null);
-    try {
-      const rows = await getNotes(section === 'archive', search);
+    paging.current = true;
+    return getNotes(section === 'archive', search).then((rows) => {
       if (current !== request.current) return;
+      setError(null);
       setNotes(rows);
       setHasMore(rows.length === NOTE_LIMITS.page);
-    } catch {
+    }).catch(() => {
       if (current === request.current) setError('Could not load local notes. Your data has not been cleared.');
-    } finally {
-      if (current === request.current) setLoading(false);
-    }
+    }).finally(() => {
+      if (current === request.current) { paging.current = false; setLoading(false); }
+    });
   }, [section, search]);
 
-  useFocusEffect(useCallback(() => {
+  // The feed also mounts underneath a directly opened web editor.
+  useEffect(() => {
     void refresh();
-    return () => { request.current += 1; };
-  }, [refresh]));
+    const unsubscribe = navigation.addListener('focus', () => { void refresh(); });
+    return () => { unsubscribe(); request.current += 1; };
+  }, [navigation, refresh]);
 
   useEffect(() => onNotesChanged((source) => {
     if (source === 'cloud') void refresh();
@@ -98,7 +103,7 @@ export default function NotesScreen() {
     const plan = planNoteMove(notes, uuid, direction);
     if (!plan) return;
     moving.current = true;
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    if (!reducedMotion) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setNotes(plan.notes);
     try {
       await moveNote(uuid, plan.target, plan.after);
@@ -109,23 +114,12 @@ export default function NotesScreen() {
       }
     }
     finally { moving.current = false; }
-  }, [notes, loading]);
-
-  const registerCard = useCallback((uuid: string, view: View | null) => {
-    if (view) cards.current.set(uuid, view);
-    else cards.current.delete(uuid);
-  }, []);
+  }, [notes, loading, reducedMotion]);
 
   const drop = useCallback(async (uuid: string, x: number, y: number) => {
-    const current = request.current;
-    const bounds = await Promise.all([...cards.current.entries()].filter(([id]) => id !== uuid).map(([id, view]) =>
-      new Promise<CardBounds>((resolve) => {
-        view.measureInWindow((left, top, width, height) => resolve({ id, x: left, y: top, width, height }));
-      })));
-    if (current !== request.current) return;
-    const target = findDropTarget(bounds, x, y);
-    if (target) await reorder(uuid, notes.findIndex((note) => note.uuid === target) - notes.findIndex((note) => note.uuid === uuid));
-  }, [notes, reorder]);
+    const destination = release(uuid, x, y);
+    if (destination) await reorder(uuid, destination.direction);
+  }, [release, reorder]);
 
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
@@ -153,17 +147,23 @@ export default function NotesScreen() {
           <Button onPress={() => void refresh()}>Retry</Button>
         </View>}
       </View>
-      <View style={styles.grid} onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}>
+      <View ref={gridRef} style={styles.grid} onLayout={(event) => {
+        setGridWidth(event.nativeEvent.layout.width);
+        layoutChanged();
+      }}>
       {loading ? <ActivityIndicator accessibilityLabel="Loading notes" /> : gridWidth > 0 && (
         <FlashList
           data={notes} keyExtractor={(note) => note.uuid}
           numColumns={grid.columns}
           masonry
+          scrollEnabled={!dragging}
           maintainVisibleContentPosition={{ disabled: true }}
           contentContainerStyle={{ padding: theme.spacing[2], paddingBottom: 100 }}
-          extraData={grid.cardWidth}
+          onScroll={layoutChanged}
+          extraData={cardDisplay}
           renderItem={({ item }) => <NoteCard note={item} width={grid.cardWidth} onOpen={openNote} onFlag={changeFlag} onMove={reorder}
-            onDrop={drop} onRegister={registerCard} />}
+            onDrop={drop} onHover={hover} onCancel={cancel} onRegister={register} reducedMotion={reducedMotion}
+            insertAt={preview?.target === item.uuid ? (preview.after ? 'bottom' : 'top') : undefined} />}
           ListEmptyComponent={<Text variant="bodyLarge">
             {search ? 'No matching notes.' : section === 'archive' ? 'No archived notes.' : 'A little space for your thoughts. Create your first note.'}
           </Text>}

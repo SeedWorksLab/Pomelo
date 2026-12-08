@@ -1,11 +1,14 @@
 import { useEffect } from 'react';
 import { Stack } from 'expo-router';
+import { Platform } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { PaperProvider } from 'react-native-paper';
 import { useSystemTheme } from '../theme';
 import { PreferencesProvider } from '../theme/preferences';
 import { CloudProvider } from '../cloud/provider';
+
+export const unstable_settings = { anchor: 'index' };
 
 export default function RootLayout() {
   return <PreferencesProvider><CloudProvider><AppLayout /></CloudProvider></PreferencesProvider>;
@@ -24,7 +27,11 @@ function AppLayout() {
         headerTintColor: theme.colors.onSurface,
       }}>
         <Stack.Screen name="index" options={{ title: 'Pomelo', headerShown: false }} />
-        <Stack.Screen name="note" options={{ title: 'Note', gestureEnabled: false }} />
+        <Stack.Screen name="note" options={{
+          title: 'Note', headerShown: false, gestureEnabled: false,
+          presentation: Platform.OS === 'web' ? 'transparentModal' : 'fullScreenModal',
+          contentStyle: { backgroundColor: Platform.OS === 'web' ? 'transparent' : theme.colors.surface },
+        }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
       </Stack>
     </PaperProvider>

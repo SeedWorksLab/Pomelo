@@ -16,8 +16,9 @@ it('follows a mouse immediately, suppresses opening, and waits for the saved dro
   let finish!: () => void;
   const onDrop = jest.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
   const onOpen = jest.fn();
+  const onHover = jest.fn();
   await act(async () => {
-    root.render(<WebNoteDrag onDrop={onDrop}><div onClick={onOpen}>Note</div></WebNoteDrag>);
+    root.render(<WebNoteDrag onDrop={onDrop} onHover={onHover} onCancel={jest.fn()}><div onClick={onOpen}>Note</div></WebNoteDrag>);
   });
   const wrapper = host.firstElementChild as HTMLDivElement;
   wrapper.setPointerCapture = jest.fn();
@@ -27,6 +28,8 @@ it('follows a mouse immediately, suppresses opening, and waits for the saved dro
   });
   expect(document.querySelector('[aria-hidden]')).not.toBeNull();
   expect(wrapper.setPointerCapture).toHaveBeenCalledWith(1);
+  expect(onHover).toHaveBeenLastCalledWith(100, 120);
+  expect(onDrop).not.toHaveBeenCalled();
   await act(async () => {
     pointer(wrapper, 'pointerup', 100, 120);
     wrapper.firstElementChild?.firstElementChild?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -64,8 +67,10 @@ it('ignores menu gestures and cancels without reordering', async () => {
   document.body.append(host);
   const root = createRoot(host);
   const onDrop = jest.fn(async () => {});
+  const onHover = jest.fn();
+  const onCancel = jest.fn();
   await act(async () => {
-    root.render(<WebNoteDrag onDrop={onDrop}><button id="note-actions-test">Options</button></WebNoteDrag>);
+    root.render(<WebNoteDrag onDrop={onDrop} onHover={onHover} onCancel={onCancel}><button id="note-actions-test">Options</button></WebNoteDrag>);
   });
   const wrapper = host.firstElementChild as HTMLDivElement;
   wrapper.setPointerCapture = jest.fn();
@@ -75,12 +80,14 @@ it('ignores menu gestures and cancels without reordering', async () => {
     pointer(wrapper, 'pointerup', 100, 100);
   });
   expect(onDrop).not.toHaveBeenCalled();
+  expect(onHover).not.toHaveBeenCalled();
   await act(async () => {
     pointer(wrapper, 'pointerdown', 10, 10);
     pointer(wrapper, 'pointermove', 100, 100);
     pointer(wrapper, 'pointercancel', 100, 100);
   });
   expect(document.querySelector('[aria-hidden]')).toBeNull();
+  expect(onCancel).toHaveBeenCalledTimes(1);
   expect(onDrop).not.toHaveBeenCalled();
   await act(async () => { root.unmount(); });
   host.remove();

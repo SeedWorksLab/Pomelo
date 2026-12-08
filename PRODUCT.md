@@ -8,7 +8,7 @@ requirement. Future playful features must not compromise speed or privacy.
 
 - Android-first Expo app with a buildable web target.
 - Local SQLite text notes: create, edit, search, pin, archive and restore.
-- Explicit saving, local-only storage, paged previews and a virtualized list.
+- Automatic local saving, paged previews and a virtualized list.
 - Light/dark Material 3 styling using the SeedWorks spacing/radius conventions.
 - Stable note UUIDs, timestamps and reserved soft-delete field for future sync.
 - Documented, tested boundaries for Seed Cloud and cross-app integrations.

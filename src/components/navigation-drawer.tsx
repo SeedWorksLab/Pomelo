@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Animated, BackHandler, Image, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Animated, BackHandler, Image, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Appbar, Avatar, Divider, Drawer, Text } from 'react-native-paper';
+import { useNavigation } from 'expo-router';
 import { useAppTheme } from '../theme';
 import { useCloud } from '../cloud/provider';
+import { useReducedMotion } from './use-reduced-motion';
 
 interface Props {
   visible: boolean;
@@ -14,18 +16,12 @@ interface Props {
 export function NavigationDrawer({ visible, section, onClose, onSelect }: Props) {
   const theme = useAppTheme();
   const cloud = useCloud();
+  const navigation = useNavigation();
   const { width } = useWindowDimensions();
   const drawerWidth = Math.min(320, width * 0.8);
   const [animatedWidth] = useState(() => new Animated.Value(0));
   const [mounted, setMounted] = useState(visible);
-  const [reduceMotion, setReduceMotion] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => { if (active) setReduceMotion(enabled); });
-    const listener = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
-    return () => { active = false; listener.remove(); };
-  }, []);
+  const reduceMotion = useReducedMotion();
 
   useEffect(() => {
     const animation = Animated.timing(animatedWidth, {
@@ -39,14 +35,17 @@ export function NavigationDrawer({ visible, section, onClose, onSelect }: Props)
     if (!visible) return;
     if (Platform.OS === 'web') {
       const closeOnEscape = (event: KeyboardEvent) => {
-        if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+        if (event.key === 'Escape' && navigation.isFocused()) { event.preventDefault(); onClose(); }
       };
       document.addEventListener('keydown', closeOnEscape);
       return () => document.removeEventListener('keydown', closeOnEscape);
     }
-    const listener = BackHandler.addEventListener('hardwareBackPress', () => { onClose(); return true; });
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!navigation.isFocused()) return false;
+      onClose(); return true;
+    });
     return () => listener.remove();
-  }, [onClose, visible]);
+  }, [navigation, onClose, visible]);
 
   return <Animated.View style={{ width: animatedWidth, overflow: 'hidden' }}
     pointerEvents={visible ? 'auto' : 'none'} accessibilityElementsHidden={!visible}

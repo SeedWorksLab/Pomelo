@@ -88,7 +88,7 @@ export async function createNote(input: NoteInput, db?: SQLiteDatabase): Promise
 
 export async function updateNote(uuid: string, input: NoteInput, db?: SQLiteDatabase): Promise<void> {
   if (!db) return localWrite((database) => updateNote(uuid, input, database));
-  const problem = validateNote(input);
+  const problem = validateNote(input, true);
   if (problem) throw new Error(problem);
   const database = db ?? (await getDatabase());
   const result = await database.runAsync(
@@ -99,25 +99,34 @@ export async function updateNote(uuid: string, input: NoteInput, db?: SQLiteData
   if (result.changes !== 1) throw new Error('The note no longer exists.');
 }
 
-/** An open editor must not overwrite changes downloaded since it was opened. */
-export async function saveNoteDraft(uuid: string, input: NoteInput, base: Note): Promise<void> {
-  const problem = validateNote(input);
+/** Save one revision and return the snapshot the editor can use for its next three-way merge. */
+export async function saveNoteDraft(input: NoteInput, base: Note | null): Promise<Note> {
+  const problem = validateNote(input, base !== null);
   if (problem) throw new Error(problem);
-  if (base.uuid !== uuid) throw new Error('The editor snapshot belongs to a different note.');
-  await localWrite(async (db) => {
+  return localWrite(async (db) => {
+    let saved!: Note;
     await db.withTransactionAsync(async () => {
-      const current = await getNote(uuid, db);
-      if (!current) {
-        await createNote({ ...input, title: `${input.title.slice(0, 174)} (conflict copy)` }, db);
-        return;
+      let id: string;
+      if (!base) {
+        id = await createNote(input, db);
+      } else {
+        id = base.uuid;
+        const current = await getNote(id, db);
+        const merged = current && mergeNotes({ ...base, position: 0 },
+          { ...base, ...input, body: noteBody(input), position: 0 }, { ...current, position: 0 });
+        if (merged) await updateNote(id, merged.note, db);
+        if (!merged || merged.conflict) {
+          id = await createNote({ ...input, title: `${input.title.slice(0, 174)} (conflict copy)` }, db);
+        }
       }
-      const local = { ...base, ...input, body: noteBody(input), updatedAt: base.updatedAt, position: 0 };
-      const merged = mergeNotes({ ...base, position: 0 }, local, { ...current, position: 0 });
-      if (merged.conflict) {
-        await createNote({ ...input, title: `${input.title.slice(0, 174)} (conflict copy)` }, db);
-      }
-      await updateNote(uuid, merged.note, db);
+      const row = await getNote(id, db);
+      if (!row) throw new Error('Could not read the saved note.');
+      saved = row;
     });
+    // Keep the *editor's* field values as the baseline. Unseen remote changes
+    // must not be interpreted as local edits on the next autosave.
+    return { ...saved, title: input.title, body: noteBody(input), kind: input.kind ?? 'text',
+      background: input.background ?? 'default', items: input.items ?? [] };
   });
 }
 

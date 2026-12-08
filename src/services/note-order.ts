@@ -13,7 +13,19 @@ export function planNoteMove<T extends OrderedNote>(notes: readonly T[], uuid: s
   return { target: target.uuid, after: targetIndex > index, notes: reordered };
 }
 
+export function containsPoint(rect: CardBounds, x: number, y: number) {
+  return rect.width > 0 && rect.height > 0 &&
+    x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
+}
+
 export function findDropTarget(bounds: CardBounds[], x: number, y: number): string | null {
-  return bounds.find((rect) => rect.width > 0 && rect.height > 0 &&
-    x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height)?.id ?? null;
+  return bounds.find((rect) => containsPoint(rect, x, y))?.id ?? null;
+}
+
+export function getDropDestination(notes: readonly OrderedNote[], uuid: string, target: string | null) {
+  if (!target || uuid === target) return null;
+  const from = notes.findIndex((note) => note.uuid === uuid);
+  const to = notes.findIndex((note) => note.uuid === target);
+  if (from < 0 || to < 0 || notes[from].pinned !== notes[to].pinned) return null;
+  return { target, after: to > from, direction: to - from };
 }

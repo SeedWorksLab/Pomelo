@@ -1,4 +1,4 @@
-import { findDropTarget, planNoteMove } from '../../src/services/note-order';
+import { findDropTarget, getDropDestination, planNoteMove } from '../../src/services/note-order';
 
 const notes = [
   { uuid: 'pinned', pinned: true },
@@ -33,4 +33,20 @@ it('targets actual measured masonry bounds rather than assuming equal-height row
   expect(findDropTarget(bounds, 105, 300)).toBeNull();
   expect(findDropTarget(bounds, 40, 50)).toBeNull();
   expect(findDropTarget([], 0, 0)).toBeNull();
+});
+
+it('previews the relative position that release will commit for every valid target', () => {
+  for (const source of notes) {
+    for (const target of notes) {
+      const preview = getDropDestination(notes, source.uuid, target.uuid);
+      if (source === target || source.pinned !== target.pinned) {
+        expect(preview).toBeNull();
+      } else {
+        const order = planNoteMove(notes, source.uuid, preview!.direction)!.notes;
+        expect(order.indexOf(source) - order.indexOf(target)).toBe(preview!.after ? 1 : -1);
+      }
+    }
+  }
+  expect(getDropDestination(notes, 'first', null)).toBeNull();
+  expect(getDropDestination(notes, 'missing', 'first')).toBeNull();
 });

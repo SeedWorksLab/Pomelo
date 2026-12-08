@@ -26,7 +26,8 @@ Paper (Material 3), SQLite. No mandatory account or cloud dependency.
 Create/edit text notes and checklists, search, pin and archive locally. Long press
 and drag cards to reorder them, or use their accessible move buttons. Completed
 checklist items live in a collapsed Done section; note options can uncheck or
-delete them together. Save explicitly before leaving an editor.
+delete them together. Edits save automatically to SQLite as you type. Use the
+back arrow to return to your notes, or click outside the editor on web.
 
 Use the collapsible sidebar for the archive and settings: system/light/dark appearance
 and preview cutoff. Notes support pastel colors, bundled Pomelo artwork, and

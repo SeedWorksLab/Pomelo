@@ -1,6 +1,6 @@
-import { memo, useRef } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useRecyclingState } from '@shopify/flash-list';
-import { Animated, ImageBackground, PanResponder, Platform, StyleSheet, View } from 'react-native';
+import { Animated, ImageBackground, Platform, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Card, IconButton, Menu, Text } from 'react-native-paper';
 import type { NotePreview } from '../models/note';
@@ -16,38 +16,63 @@ interface Props {
   onFlag: (uuid: string, flag: 'pinned' | 'archived', value: boolean) => void;
   onMove: (uuid: string, direction: number) => void;
   onDrop: (uuid: string, x: number, y: number) => Promise<void>;
+  onHover: (uuid: string, x: number, y: number) => void;
+  onCancel: (uuid: string) => void;
   onRegister: (uuid: string, view: View | null) => void;
+  insertAt?: 'top' | 'bottom';
+  reducedMotion: boolean;
 }
 
-export const NoteCard = memo(function NoteCard({ note, width, onOpen, onFlag, onMove, onDrop, onRegister }: Props) {
+function InsertionMarker({ edge, reducedMotion }: { edge: 'top' | 'bottom'; reducedMotion: boolean }) {
+  const theme = useAppTheme();
+  const [progress] = useState(() => new Animated.Value(reducedMotion ? 1 : 0));
+  useEffect(() => {
+    if (reducedMotion) { progress.setValue(1); return; }
+    const reveal = Animated.timing(progress, { toValue: 1, duration: 130, useNativeDriver: true });
+    reveal.start();
+    return () => reveal.stop();
+  }, [progress, reducedMotion]);
+  return <Animated.View pointerEvents="none" style={{
+    position: 'absolute', [edge]: 0, left: 0, right: 0, alignItems: 'center',
+    flexDirection: edge === 'top' ? 'column' : 'column-reverse', opacity: progress,
+    transform: [{ scaleX: progress.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) }],
+  }}>
+    <View style={{ alignSelf: 'stretch', height: theme.spacing[1], backgroundColor: theme.colors.primary, borderRadius: theme.radii.pill }} />
+    <Text variant="labelSmall" style={{ backgroundColor: theme.colors.primary, color: theme.colors.onPrimary,
+      borderRadius: theme.radii.small, paddingHorizontal: theme.spacing[2] }}>{edge === 'top' ? 'Drop before' : 'Drop after'}</Text>
+  </Animated.View>;
+}
+
+export const NoteCard = memo(function NoteCard({ note, width, onOpen, onFlag, onMove, onDrop, onHover,
+  onCancel, onRegister, insertAt, reducedMotion }: Props) {
   const theme = useAppTheme();
   const [menu, setMenu] = useRecyclingState(false, [note.uuid]);
   const { preferences } = usePreferences();
-  const translation = useRef(new Animated.ValueXY()).current;
-  const armed = useRef(false);
-  const callbacks = useRef({ onDrop, uuid: note.uuid });
-  callbacks.current = { onDrop, uuid: note.uuid };
-  const responder = useRef(PanResponder.create({
-    onMoveShouldSetPanResponder: (_, gesture) => armed.current && Math.abs(gesture.dy) + Math.abs(gesture.dx) > 8,
-    onPanResponderMove: (_, gesture) => translation.setValue({ x: gesture.dx, y: gesture.dy }),
-    onPanResponderRelease: (_, gesture) => {
-      armed.current = false;
-      const finish = async () => {
-        try {
-          if (Math.abs(gesture.dy) + Math.abs(gesture.dx) > 8) {
-            await callbacks.current.onDrop(callbacks.current.uuid, gesture.moveX, gesture.moveY);
-          }
-        } finally {
-          Animated.spring(translation, { toValue: { x: 0, y: 0 }, useNativeDriver: true }).start();
-        }
-      };
-      void finish();
-    },
-    onPanResponderTerminate: () => {
-      armed.current = false;
-      Animated.spring(translation, { toValue: { x: 0, y: 0 }, useNativeDriver: true }).start();
-    },
-  })).current;
+  const [translation] = useState(() => new Animated.ValueXY());
+  const [dragging, setDragging] = useRecyclingState(false, [note.uuid]);
+  const touch = useRef<{ x: number; y: number; held: boolean } | null>(null);
+  const register = useCallback((view: View | null) => onRegister(note.uuid, view), [note.uuid, onRegister]);
+  useEffect(() => () => {
+    touch.current = null;
+    translation.setValue({ x: 0, y: 0 });
+    onCancel(note.uuid);
+  }, [note.uuid, onCancel, translation]);
+  const hold = () => {
+    const start = touch.current;
+    if (!start) return;
+    start.held = true;
+    setDragging(true, true);
+    onHover(note.uuid, start.x, start.y);
+  };
+  const finish = (event: GestureResponderEvent, canceled: boolean) => {
+    const held = touch.current?.held;
+    touch.current = null;
+    if (!held) return;
+    translation.setValue({ x: 0, y: 0 });
+    setDragging(false, true);
+    if (canceled) onCancel(note.uuid);
+    else void onDrop(note.uuid, event.nativeEvent.pageX, event.nativeEvent.pageY);
+  };
   const image = backgroundImage(note.background);
   const color = note.background === 'default' ? theme.colors.surface : backgroundColor(note.background) ?? theme.colors.surface;
   const ink = note.background === 'default' || image ? theme.colors.onSurface : pastelInk;
@@ -74,16 +99,32 @@ export const NoteCard = memo(function NoteCard({ note, width, onOpen, onFlag, on
         <LinearGradient pointerEvents="none" colors={[`${color}00`, color]} style={styles.fade} />}
     </View>}
   </View>;
-  return <Animated.View {...(Platform.OS === 'web' ? {} : responder.panHandlers)}
-    style={{ width, margin: theme.spacing[1], transform: translation.getTranslateTransform() }}>
-     <View collapsable={false} ref={(view) => onRegister(note.uuid, view)}>
-    <WebNoteDrag onDrop={(x, y) => onDrop(note.uuid, x, y)}>
-    <Card mode="outlined" onPress={() => { armed.current = false; onOpen(note.uuid); }}
-      onLongPress={() => { armed.current = true; }} accessibilityLabel={`Open ${note.title || 'untitled note'}`}
+  return <Animated.View {...(Platform.OS === 'web' ? {} : {
+    onTouchStart: (event: GestureResponderEvent) => {
+      if (event.nativeEvent.touches.length > 1) { finish(event, true); return; }
+      touch.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY, held: false };
+    },
+    onTouchMove: (event: GestureResponderEvent) => {
+      const start = touch.current;
+      if (!start?.held) return;
+      const { pageX, pageY } = event.nativeEvent;
+      translation.setValue({ x: pageX - start.x, y: pageY - start.y });
+      onHover(note.uuid, pageX, pageY);
+    },
+    onTouchEnd: (event: GestureResponderEvent) => finish(event, false),
+    onTouchCancel: (event: GestureResponderEvent) => finish(event, true),
+  })}
+    style={{ width, margin: theme.spacing[1], opacity: dragging ? 0.65 : 1, transform: translation.getTranslateTransform() }}>
+     <View collapsable={false} ref={register}>
+    <WebNoteDrag key={note.uuid} onHover={(x, y) => onHover(note.uuid, x, y)} onCancel={() => onCancel(note.uuid)}
+      onDrop={(x, y) => onDrop(note.uuid, x, y)}>
+    <Card mode="outlined" onPress={() => onOpen(note.uuid)}
+      onLongPress={hold} accessibilityLabel={`Open ${note.title || 'untitled note'}`}
       style={{ backgroundColor: color, overflow: 'hidden', borderRadius: theme.radii.large }}>
       {image ? <ImageBackground source={image}>{content}</ImageBackground> : content}
     </Card>
     </WebNoteDrag>
+    {insertAt && <InsertionMarker key={insertAt} edge={insertAt} reducedMotion={reducedMotion} />}
     </View>
   </Animated.View>;
 });

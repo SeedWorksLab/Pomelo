@@ -166,7 +166,8 @@ it('merges editor drafts against changes downloaded while the editor was open', 
   const { uuid, note } = await seed();
   const opened = (await getNote(uuid))!;
   await applyRemotePage(owner, [{ revision: 2, note: { ...note, body: 'remote text' } }], 2);
-  await saveNoteDraft(uuid, { ...opened, title: 'Draft title' }, opened);
+  const base = await saveNoteDraft({ ...opened, title: 'Draft title' }, opened);
+  await saveNoteDraft({ ...base, title: 'Draft title' }, base);
   expect(await getNote(uuid)).toMatchObject({ title: 'Draft title', body: 'remote text' });
   expect(await getPendingNotes()).toHaveLength(1);
 });
@@ -174,8 +175,9 @@ it('saves an editor draft as a recoverable copy when the note was remotely delet
   const { uuid, note } = await seed();
   const opened = (await getNote(uuid))!;
   await applyRemotePage(owner, [{ revision: 2, note: { ...note, deletedAt: '2026-02-01T00:00:00.000Z' } }], 2);
-  await saveNoteDraft(uuid, { ...opened, body: 'unsaved important edit' }, opened);
+  const copy = await saveNoteDraft({ ...opened, body: 'unsaved important edit' }, opened);
+  await saveNoteDraft({ ...copy, body: 'continued edit' }, copy);
   expect(await getNote(uuid)).toBeNull();
   const [pending] = await getPendingNotes();
-  expect(pending.note).toMatchObject({ title: 'Original (conflict copy)', body: 'unsaved important edit' });
+  expect(pending.note).toMatchObject({ title: 'Original (conflict copy)', body: 'continued edit' });
 });
