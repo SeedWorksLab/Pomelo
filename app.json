@@ -37,7 +37,8 @@
         }
       ],
       "./plugins/with-private-image-picker",
-      "expo-secure-store"
+      "expo-secure-store",
+      "./plugins/with-small-apks"
     ],
     "updates": {
       "enabled": false

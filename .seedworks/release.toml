@@ -56,9 +56,14 @@ needs = ["Generate native Android project"]
 cwd = "android"
 run = ["./gradlew", ":app:assembleRelease", "--no-daemon"]
 
+[[build.steps]]
+name = "Verify APK size"
+needs = ["Build universal APK"]
+run = ["node", "scripts/check-apk-size.js"]
+
 [[artifacts]]
 path = "android/app/build/outputs/apk/release/app-release.apk"
 name = "pomelo-{version}.apk"
-build_steps = ["Build universal APK"]
+build_steps = ["Build universal APK", "Verify APK size"]
 platform = "Android"
 purpose = "Universal APK for manual sideloading, signed with the Expo debug keystore."

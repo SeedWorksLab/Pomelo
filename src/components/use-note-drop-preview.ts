@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import type { View } from 'react-native';
+import { LayoutAnimation, type View } from 'react-native';
 import type { NotePreview } from '../models/note';
 import { containsPoint, findDropTarget, getDropDestination, type CardBounds } from '../services/note-order';
 
@@ -15,11 +15,13 @@ export function useNoteDropPreview(notes: NotePreview[]) {
   const geometry = useRef<{ grid: CardBounds; cards: CardBounds[] } | null>(null);
   const [preview, setPreview] = useState<ReturnType<typeof getDropDestination>>(null);
   const [dragging, setDragging] = useState(false);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const destination = useRef<ReturnType<typeof getDropDestination>>(null);
 
   const register = useCallback((uuid: string, view: View | null) => {
     if (view) cards.current.set(uuid, view);
     else cards.current.delete(uuid);
-    geometry.current = null;
+    if (!drag.current) geometry.current = null;
   }, []);
 
   const locate = useCallback((uuid: string, x: number, y: number) => {
@@ -33,27 +35,31 @@ export function useNoteDropPreview(notes: NotePreview[]) {
     return getDropDestination(notes, uuid, findDropTarget(bounds.cards, x, y));
   }, [notes]);
 
-  const hover = useCallback((uuid: string, x: number, y: number) => {
+  const hover = useCallback((uuid: string, x: number, y: number, animate = false) => {
     if (drag.current?.uuid !== uuid) {
       geometry.current = null;
       setDragging(true);
+      setDragId(uuid);
     }
     drag.current = { uuid, x, y };
     const next = locate(uuid, x, y);
-    setPreview((last) => last?.target === next?.target && last?.after === next?.after ? last : next);
+    if (destination.current?.target === next?.target && destination.current?.after === next?.after) return;
+    if (animate) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    destination.current = next;
+    setPreview(next);
   }, [locate]);
 
   const layoutChanged = useCallback(() => {
-    geometry.current = null;
-    const point = drag.current;
-    if (point) hover(point.uuid, point.x, point.y);
-  }, [hover]);
+    if (!drag.current) geometry.current = null;
+  }, []);
 
   const cancel = useCallback((uuid: string) => {
     if (drag.current?.uuid !== uuid) return;
     drag.current = null;
     geometry.current = null;
     setDragging(false);
+    setDragId(null);
+    destination.current = null;
     setPreview(null);
   }, []);
 
@@ -64,5 +70,5 @@ export function useNoteDropPreview(notes: NotePreview[]) {
     return destination;
   }, [cancel, locate]);
 
-  return { gridRef, register, hover, layoutChanged, cancel, release, preview, dragging };
+  return { gridRef, register, hover, layoutChanged, cancel, release, preview, dragging, dragId };
 }

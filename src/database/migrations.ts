@@ -64,4 +64,16 @@ export const MIGRATIONS = [
       END;
     `,
   },
+  {
+    id: 4,
+    description: 'Local labels, trash retention and text styles',
+    sql: `
+      CREATE TABLE labels (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, color TEXT NOT NULL);
+      ALTER TABLE notes ADD COLUMN label_id TEXT REFERENCES labels(id) ON DELETE SET NULL;
+      ALTER TABLE notes ADD COLUMN trashed_at TEXT;
+      ALTER TABLE notes ADD COLUMN format_json TEXT NOT NULL DEFAULT '{}';
+      CREATE INDEX notes_trash_idx ON notes(trashed_at) WHERE trashed_at IS NOT NULL AND deleted_at IS NULL;
+      CREATE INDEX notes_label_idx ON notes(label_id) WHERE deleted_at IS NULL AND trashed_at IS NULL;
+    `,
+  },
 ] as const;

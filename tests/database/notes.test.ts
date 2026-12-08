@@ -1,7 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { MIGRATIONS } from '../../src/database/migrations';
-import { createNote, deleteNote, getNote, getNotes, moveNote, setNoteFlag, updateNote } from '../../src/database/notes';
+import { createNote, deleteNote, eraseTrashedNote, getNote, getNotes, moveNote, purgeExpiredTrash, setNoteFlag, setNoteTrashed, updateNote } from '../../src/database/notes';
+import { createLabel, getLabels } from '../../src/database/labels';
 import { defaultPreferences, loadPreferences, savePreferences } from '../../src/database/preferences';
 
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
@@ -24,6 +25,46 @@ beforeEach(() => {
 });
 
 afterEach(() => sqlite.close());
+
+it('filters by label across active and archived notes and preserves formatting', async () => {
+  await expect(createLabel(' ', '#123456', db)).rejects.toThrow();
+  await expect(createLabel('Work', 'invalid', db)).rejects.toThrow();
+  await createLabel(' Work ', '#123456', db);
+  const [label] = await getLabels(db);
+  expect(label).toMatchObject({ name: 'Work', color: '#123456' });
+  const formats = { body: { bold: true, color: '#123456' } };
+  const id = await createNote({ title: 'Archived work', body: 'Private text', labelId: label.id, formats }, db);
+  await setNoteFlag(id, 'archived', true, db);
+  await createNote({ title: 'Unlabeled work', body: '' }, db);
+  const notes = await getNotes({ labelId: label.id }, 'work', 0, db);
+  expect(notes.map((note) => note.uuid)).toEqual([id]);
+  expect(notes[0].formats?.body).toEqual(formats.body);
+  expect((await getNote(id, db))?.formats).toEqual(formats);
+});
+
+it('restores trash to the original archive and removes expired or immediately deleted content', async () => {
+  const id = await createNote({ title: 'Archived', body: 'Private content' }, db);
+  await setNoteFlag(id, 'archived', true, db);
+  await setNoteTrashed(id, true, db);
+  expect(await getNote(id, db)).toBeNull();
+  expect(await getNotes(true, '', 0, db)).toEqual([]);
+  expect((await getNotes('trash', '', 0, db)).map((note) => note.uuid)).toEqual([id]);
+  await setNoteTrashed(id, false, db);
+  expect((await getNotes(true, '', 0, db)).map((note) => note.uuid)).toEqual([id]);
+
+  const now = new Date('2026-03-31T12:00:00.000Z');
+  const other = await createNote({ title: 'Recent', body: 'Keep until erased' }, db);
+  sqlite.prepare('UPDATE notes SET trashed_at = ? WHERE uuid = ?').run('2026-03-01T12:00:00.000Z', id);
+  sqlite.prepare('UPDATE notes SET trashed_at = ? WHERE uuid = ?').run('2026-03-01T12:00:00.001Z', other);
+  await purgeExpiredTrash(now, db);
+  expect(sqlite.prepare('SELECT body, deleted_at FROM notes WHERE uuid = ?').get(id))
+    .toMatchObject({ body: '', deleted_at: now.toISOString() });
+  expect(sqlite.prepare('SELECT body, deleted_at FROM notes WHERE uuid = ?').get(other))
+    .toMatchObject({ body: 'Keep until erased', deleted_at: null });
+  await eraseTrashedNote(other, db);
+  expect(await getNotes('trash', '', 0, db)).toEqual([]);
+  expect(sqlite.prepare('SELECT body FROM notes WHERE uuid = ?').get(other)).toMatchObject({ body: '' });
+});
 
 it('persists appearance settings and validates restored values', async () => {
   expect(await loadPreferences(db)).toEqual(defaultPreferences);

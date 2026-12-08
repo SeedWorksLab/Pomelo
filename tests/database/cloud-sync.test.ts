@@ -50,6 +50,22 @@ it('journals initial notes and every mutation, including reorder and tombstones'
   expect(pending).toHaveLength(2);
   expect(pending.find((p) => p.note.uuid === second)?.note.deletedAt).not.toBeNull();
 });
+it('keeps checklist indentation and styling local when a checklist gets a remote edit', async () => {
+  await bindCloudOwner(owner);
+  const uuid = await createNote({ title: 'List', body: '', kind: 'checklist',
+    items: [{ id: 'one', text: 'Original', done: false, indented: true }],
+    formats: { 'item:one': { bold: true } } });
+  const [pending] = await getPendingNotes();
+  expect(pending.note.items).toEqual([{ id: 'one', text: 'Original', done: false }]);
+  expect(pending.note).not.toHaveProperty('formats');
+  await applyRemotePage(owner, [{ revision: 1, note: pending.note }], 1, [pending]);
+  await applyRemotePage(owner, [{ revision: 2, note: { ...pending.note, body: '☐ Changed',
+    items: [{ id: 'one', text: 'Changed', done: false }] } }], 2);
+  expect(await getNote(uuid)).toMatchObject({
+    items: [{ id: 'one', text: 'Changed', indented: true }],
+    formats: { 'item:one': { bold: true } },
+  });
+});
 it('queues only one changed note for an ordinary reorder, not the whole notebook', async () => {
   const { uuid } = await seed();
   let target = '';

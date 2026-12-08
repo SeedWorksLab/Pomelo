@@ -1,0 +1,12 @@
+Option to drag around checklist items, and an option to indent them by one, and order items below other items in one level.
+On android, when opening the side panel, the notes are pushed together so much they get completely squashed. On android, on a small screen, the side panel should go over the notes, not push them to the side. And clicking off from the side panel, onto the area of where the notes are, should close the side panel.
+On android, lower the amount of time needed to hold on notes to start drag and drop
+Feature for note labels: a user can specify a label with any name and color, and assign a note to one label. On the side bar, there should be a menu for labels, immediately showing the option to add a new label, and all existing labels. if a user clicks on a label on the side panel, only notes with the given label are shown. A note can be archived and labeled at the same time. An archvied note with a label is shown under the label#
+Move the search bar for notes to where the current top of screen pomelo logo is. Delete the logo from there. On the left side to the search bar should be the hamburger menu opener, and on the right the account icon of the user, if cloud sync is enabled, and they are logged in. If cloud sync is off, then the pomelo logo should be shown.
+Add an option to move notes to the trash. Add a trash section on the side bar. Notes moved there get deleted after 30 days. Add option to delete immediately
+Rework the settings screen to be similar to other seedworks apps: sub pages within settings, like for account, appearance, etc. Add option to use custom supabase instance, not only seed cloud.
+Add animations to dragging the notes. As a user drags a note, all the other notes should be reordered live, with animations of jumping to their new places.
+When clicking on the bottom right add a note icon, the options should open not in a hamburger menu, but each option its own little bubble, above the plus button, with animations of them apperaing individually.
+Option to click Enter on a checklist note item, which then opens another checklist item below it, already selected and ready to type
+On a note, remove from the top the "Checklist" or "Text note" text. Also, make sure the top and bottom bars are both styled, if a user changes the style of the note
+Add an option for changing the formatting of text in notes / checklists, with heading sizes, bold, underline, italic, and text color

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { ScrollView } from 'react-native';
-import { Button, SegmentedButtons, Text } from 'react-native-paper';
+import { Button, List, SegmentedButtons, Text } from 'react-native-paper';
+import { router, useLocalSearchParams } from 'expo-router';
 import { usePreferences } from '../theme/preferences';
 import { useAppTheme } from '../theme';
 import type { Preferences } from '../database/preferences';
@@ -9,6 +10,7 @@ import { CloudSettings } from '../components/cloud-settings';
 
 export default function SettingsScreen() {
   const { preferences, error: loadError, update } = usePreferences();
+  const { page } = useLocalSearchParams<{ page?: string }>();
   const theme = useAppTheme();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -26,8 +28,13 @@ export default function SettingsScreen() {
   };
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1 }}>
   <ScrollView contentContainerStyle={{ padding: theme.spacing[4], gap: theme.spacing[4] }}>
-    <CloudSettings />
-    <Text variant="titleMedium">Appearance</Text>
+    {!page && (['account', 'appearance', 'about'] as const).map((section) => <List.Item key={section}
+      title={section[0].toUpperCase() + section.slice(1)}
+      right={(props) => <List.Icon {...props} icon="chevron-right" />}
+      onPress={() => router.push({ pathname: '/settings', params: { page: section } })} />)}
+    {page === 'account' && <CloudSettings />}
+    {page === 'appearance' && <>
+    <Text variant="titleMedium">Theme</Text>
     <SegmentedButtons value={preferences.mode} onValueChange={(mode) => void save({ ...preferences, mode: mode as Preferences['mode'] })}
       buttons={['system', 'light', 'dark'].map((value) => ({ value, label: value, disabled: saving }))} />
     <Text variant="titleMedium">Note preview cutoff</Text>
@@ -39,7 +46,11 @@ export default function SettingsScreen() {
       {error || loadError || status}
     </Text>
     {saving && <Button loading>Saving settings</Button>}
-    <Text variant="labelMedium">Pomelo 0.1.0 · SeedWorks Lab</Text>
+    </>}
+    {page === 'about' && <>
+      <Text>Pomelo keeps your notes on this device. An account is optional.</Text>
+      <Text variant="labelMedium">Pomelo · SeedWorks Lab</Text>
+    </>}
   </ScrollView>
   </SafeAreaView>;
 }

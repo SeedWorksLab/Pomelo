@@ -57,7 +57,9 @@ Remote Pomelo tables need per-user RLS, narrowly granted RPCs, registration in
 `public.seed_apps`, and schema exposure in the central `../Supabase` repository.
 The SQL handoff is `release-plans/seed-cloud-backend.md`. This change does not
 modify or deploy that backend. No E2EE is implemented; cloud plaintext access is
-disclosed before opt-in. Imported images and device preferences are not synced.
+disclosed before opt-in. Imported images, device preferences, labels, text
+styles, checklist indentation and recoverable Trash are not synced. Permanent
+deletion uses the existing sync tombstone when sync is enabled.
 
 ## Cross-app exchange
 

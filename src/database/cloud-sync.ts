@@ -72,7 +72,10 @@ export async function getPendingNotes(): Promise<PendingNote[]> {
   });
 }
 
-async function writeNote(db: SQLiteDatabase, note: SyncNote, background = note.background): Promise<void> {
+async function writeNote(db: SQLiteDatabase, note: SyncNote, background = note.background, localItems?: string): Promise<void> {
+  const indentation = new Map((JSON.parse(localItems ?? '[]') as SyncNote['items']).map((item) => [item.id, item.indented]));
+  const items = note.items.map((item) => indentation.has(item.id)
+    ? { ...item, indented: indentation.get(item.id) } : item);
   await db.runAsync(
     `INSERT INTO notes(uuid, title, body, pinned, archived, created_at, updated_at, deleted_at, kind, items_json, background, position)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -80,7 +83,7 @@ async function writeNote(db: SQLiteDatabase, note: SyncNote, background = note.b
       archived=excluded.archived, updated_at=excluded.updated_at, deleted_at=excluded.deleted_at,
       kind=excluded.kind, items_json=excluded.items_json, background=excluded.background, position=excluded.position`,
     note.uuid, note.title, note.body, Number(note.pinned), Number(note.archived), note.createdAt,
-    note.updatedAt, note.deletedAt, note.kind, JSON.stringify(note.items), background, note.position,
+     note.updatedAt, note.deletedAt, note.kind, JSON.stringify(items), background, note.position,
   );
 }
 
@@ -103,14 +106,14 @@ async function applyRemote(db: SQLiteDatabase, remote: RemoteNote, sent?: Pendin
     await writeNote(db, {
       ...copy, uuid: uuid.uuid, title: `${copy.title.slice(0, 174)} (conflict copy)`,
       deletedAt: null, archived: false,
-    }, row?.background ?? copy.background);
+     }, row?.background ?? copy.background, row?.items_json);
   }
   // Never propagate local filesystem/blob paths, and never erase the local image
   // merely because its portable representation is "default".
   const background = row && portableBackground(row.background) !== row.background && result.note.background === 'default'
     ? row.background : result.note.background;
   const changed = !local || JSON.stringify(local) !== JSON.stringify(result.note) || !!result.conflict;
-  if (!local || JSON.stringify(local) !== JSON.stringify(result.note)) await writeNote(db, result.note, background);
+   if (!local || JSON.stringify(local) !== JSON.stringify(result.note)) await writeNote(db, result.note, background, row?.items_json);
   const clean = JSON.stringify(result.note) === JSON.stringify(remote.note);
   await db.runAsync(
     `UPDATE note_sync SET remote_revision = ?, base_json = ?,

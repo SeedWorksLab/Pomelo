@@ -10,6 +10,9 @@ export interface Note {
   kind: 'text' | 'checklist';
   items: ChecklistItem[];
   background: string;
+  labelId?: string | null;
+  trashedAt?: string | null;
+  formats?: NoteFormats;
 }
 
 export interface NoteInput {
@@ -18,9 +21,14 @@ export interface NoteInput {
   kind?: 'text' | 'checklist';
   items?: ChecklistItem[];
   background?: string;
+  labelId?: string | null;
+  formats?: NoteFormats;
 }
 
-export interface ChecklistItem { id: string; text: string; done: boolean }
+export interface Label { id: string; name: string; color: string }
+export interface TextFormat { heading?: 1 | 2; bold?: boolean; italic?: boolean; underline?: boolean; color?: string }
+export type NoteFormats = Record<string, TextFormat>;
+export interface ChecklistItem { id: string; text: string; done: boolean; indented?: boolean }
 
 export interface NotePreview extends Omit<Note, 'body'> {
   preview: string;

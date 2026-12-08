@@ -76,7 +76,11 @@ notes under `build/releases/`. Review the draft before publishing.
 
 The universal APK is for manual sideloading. Like Grape, it builds SQLite
 from source for the included Android architectures and uses Expo’s default
-debug signing key. Production distribution needs a stable private signing key.
+debug signing key. Release builds use the SeedWorks R8 minification, resource
+shrinking and compressed native-library settings, persisted through Expo prebuild
+by `plugins/with-small-apks.js`. They produce one universal APK (no ABI splits);
+the release workflow rejects APKs of 100 MB (100,000,000 bytes) or larger.
+Production distribution needs a stable private signing key.
 
 See [product scope](PRODUCT.md), [privacy boundaries](docs/privacy.md),
 [cloud roadmap](docs/seed-cloud.md), [theme rules](theme.md), and

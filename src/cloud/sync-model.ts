@@ -63,7 +63,9 @@ export function mergeNotes(base: SyncNote | null, local: SyncNote, remote: SyncN
         conflicted = true; // Removal versus edit: retain the edited item.
         return [survivor];
       }
-      return [{ id, text: choose(b.text, l.text, r.text), done: choose(b.done, l.done, r.done) }];
+       const indented = choose(b.indented, l.indented, r.indented);
+       return [{ id, text: choose(b.text, l.text, r.text), done: choose(b.done, l.done, r.done),
+         ...(indented === undefined ? {} : { indented }) }];
     });
     // Checklist body is derived, not another independently conflicting field.
     note.body = noteBody(note);

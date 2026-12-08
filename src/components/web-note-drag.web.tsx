@@ -13,7 +13,7 @@ interface Drag {
   dy: number;
 }
 
-export function WebNoteDrag({ children, onDrop, onHover, onCancel }: WebNoteDragProps) {
+export function WebNoteDrag({ children, enabled = true, onDrop, onHover, onCancel }: WebNoteDragProps) {
   const pending = useRef<Drag | null>(null);
   const suppressClick = useRef(false);
   const saving = useRef(false);
@@ -58,6 +58,7 @@ export function WebNoteDrag({ children, onDrop, onHover, onCancel }: WebNoteDrag
     onCancel();
   };
 
+  if (!enabled) return children;
   return <div
     style={{ userSelect: 'none', WebkitUserSelect: 'none', touchAction: 'none', cursor: drag ? 'grabbing' : 'grab' }}
     onDragStart={(event) => event.preventDefault()}

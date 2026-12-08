@@ -8,6 +8,7 @@ import { useAppTheme } from '../theme';
 import { backgroundColor, backgroundImage, pastelInk } from '../theme/backgrounds';
 import { usePreferences } from '../theme/preferences';
 import { WebNoteDrag } from './web-note-drag';
+import { textFormatStyle } from '../services/text-format';
 
 interface Props {
   note: NotePreview;
@@ -21,6 +22,8 @@ interface Props {
   onRegister: (uuid: string, view: View | null) => void;
   insertAt?: 'top' | 'bottom';
   reducedMotion: boolean;
+  canMove: boolean;
+  onTrash: (uuid: string, operation: 'trash' | 'restore' | 'erase') => void;
 }
 
 function InsertionMarker({ edge, reducedMotion }: { edge: 'top' | 'bottom'; reducedMotion: boolean }) {
@@ -44,7 +47,7 @@ function InsertionMarker({ edge, reducedMotion }: { edge: 'top' | 'bottom'; redu
 }
 
 export const NoteCard = memo(function NoteCard({ note, width, onOpen, onFlag, onMove, onDrop, onHover,
-  onCancel, onRegister, insertAt, reducedMotion }: Props) {
+  onCancel, onRegister, insertAt, reducedMotion, canMove, onTrash }: Props) {
   const theme = useAppTheme();
   const [menu, setMenu] = useRecyclingState(false, [note.uuid]);
   const { preferences } = usePreferences();
@@ -78,23 +81,27 @@ export const NoteCard = memo(function NoteCard({ note, width, onOpen, onFlag, on
   const ink = note.background === 'default' || image ? theme.colors.onSurface : pastelInk;
   const content = <View style={{ padding: theme.spacing[3], backgroundColor: image ? `${theme.colors.surface}E6` : undefined }}>
     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-      <Text variant="titleMedium" numberOfLines={2} style={{ color: ink, flex: 1 }}>{note.title || 'Untitled note'}</Text>
+       <Text variant="titleMedium" numberOfLines={2} style={[{ flex: 1 }, textFormatStyle(note.formats?.title, ink)]}>{note.title || 'Untitled note'}</Text>
       <View nativeID={`note-actions-${note.uuid}`}><Menu visible={menu} onDismiss={() => setMenu(false)} anchor={
         <IconButton size={18} icon="dots-vertical" iconColor={ink} accessibilityLabel={`Options for ${note.title || 'untitled note'}`} onPress={() => setMenu(true)} style={{ margin: 0 }} />
       }>
-        <Menu.Item title={note.pinned ? 'Unpin note' : 'Pin note'} leadingIcon="pin-outline"
-          onPress={() => { setMenu(false); onFlag(note.uuid, 'pinned', !note.pinned); }} />
-        <Menu.Item title={note.archived ? 'Restore from archive' : 'Archive note'} leadingIcon="archive-outline"
-          onPress={() => { setMenu(false); onFlag(note.uuid, 'archived', !note.archived); }} />
-        <Menu.Item title="Move note earlier" leadingIcon="arrow-up"
-          onPress={() => { setMenu(false); onMove(note.uuid, -1); }} />
-        <Menu.Item title="Move note later" leadingIcon="arrow-down"
-          onPress={() => { setMenu(false); onMove(note.uuid, 1); }} />
+         {!note.trashedAt && <Menu.Item title={note.pinned ? 'Unpin note' : 'Pin note'} leadingIcon="pin-outline"
+           onPress={() => { setMenu(false); onFlag(note.uuid, 'pinned', !note.pinned); }} />}
+         {!note.trashedAt && <Menu.Item title={note.archived ? 'Restore from archive' : 'Archive note'} leadingIcon="archive-outline"
+           onPress={() => { setMenu(false); onFlag(note.uuid, 'archived', !note.archived); }} />}
+         {canMove && <Menu.Item title="Move note earlier" leadingIcon="arrow-up"
+           onPress={() => { setMenu(false); onMove(note.uuid, -1); }} />}
+         {canMove && <Menu.Item title="Move note later" leadingIcon="arrow-down"
+           onPress={() => { setMenu(false); onMove(note.uuid, 1); }} />}
+         <Menu.Item title={note.trashedAt ? 'Restore note' : 'Move to trash'} leadingIcon={note.trashedAt ? 'restore' : 'trash-can-outline'}
+           onPress={() => { setMenu(false); onTrash(note.uuid, note.trashedAt ? 'restore' : 'trash'); }} />
+         {note.trashedAt && <Menu.Item title="Delete permanently" leadingIcon="delete-forever-outline"
+           onPress={() => { setMenu(false); onTrash(note.uuid, 'erase'); }} />}
       </Menu></View>
     </View>
     {note.pinned && <Text variant="labelSmall" style={{ color: ink }}>Pinned</Text>}
     {!!note.preview && <View style={{ marginTop: theme.spacing[2], overflow: 'hidden' }}>
-      <Text variant="bodyMedium" numberOfLines={preferences.cutoff} style={{ color: ink }}>{note.preview}</Text>
+       <Text variant="bodyMedium" numberOfLines={preferences.cutoff} style={textFormatStyle(note.formats?.body, ink)}>{note.preview}</Text>
       {(note.preview.length >= 120 || note.preview.split('\n').length > preferences.cutoff) &&
         <LinearGradient pointerEvents="none" colors={[`${color}00`, color]} style={styles.fade} />}
     </View>}
@@ -116,10 +123,10 @@ export const NoteCard = memo(function NoteCard({ note, width, onOpen, onFlag, on
   })}
     style={{ width, margin: theme.spacing[1], opacity: dragging ? 0.65 : 1, transform: translation.getTranslateTransform() }}>
      <View collapsable={false} ref={register}>
-    <WebNoteDrag key={note.uuid} onHover={(x, y) => onHover(note.uuid, x, y)} onCancel={() => onCancel(note.uuid)}
-      onDrop={(x, y) => onDrop(note.uuid, x, y)}>
-    <Card mode="outlined" onPress={() => onOpen(note.uuid)}
-      onLongPress={hold} accessibilityLabel={`Open ${note.title || 'untitled note'}`}
+     <WebNoteDrag key={note.uuid} enabled={canMove} onHover={(x, y) => onHover(note.uuid, x, y)} onCancel={() => onCancel(note.uuid)}
+       onDrop={(x, y) => onDrop(note.uuid, x, y)}>
+     <Card mode="outlined" onPress={note.trashedAt ? undefined : () => onOpen(note.uuid)} delayLongPress={220}
+       onLongPress={canMove ? hold : undefined} accessibilityLabel={note.title || 'Untitled note'}
       style={{ backgroundColor: color, overflow: 'hidden', borderRadius: theme.radii.large }}>
       {image ? <ImageBackground source={image}>{content}</ImageBackground> : content}
     </Card>

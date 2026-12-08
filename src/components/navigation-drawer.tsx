@@ -5,15 +5,20 @@ import { useNavigation } from 'expo-router';
 import { useAppTheme } from '../theme';
 import { useCloud } from '../cloud/provider';
 import { useReducedMotion } from './use-reduced-motion';
+import type { Label } from '../models/note';
+
+export type NoteSection = 'notes' | 'archive' | 'trash' | `label:${string}`;
 
 interface Props {
   visible: boolean;
-  section: 'notes' | 'archive';
+  section: NoteSection;
+  labels: Label[];
+  onAddLabel: () => void;
   onClose: () => void;
-  onSelect: (destination: 'notes' | 'archive' | 'settings') => void;
+  onSelect: (destination: NoteSection | 'settings') => void;
 }
 
-export function NavigationDrawer({ visible, section, onClose, onSelect }: Props) {
+export function NavigationDrawer({ visible, section, labels, onAddLabel, onClose, onSelect }: Props) {
   const theme = useAppTheme();
   const cloud = useCloud();
   const navigation = useNavigation();
@@ -77,9 +82,16 @@ export function NavigationDrawer({ visible, section, onClose, onSelect }: Props)
           <Drawer.Item label="Notes" icon="note-outline" active={section === 'notes'}
             accessibilityLabel="Notes" accessibilityState={{ selected: section === 'notes' }}
             onPress={() => onSelect('notes')} />
-          <Drawer.Item label="Archive" icon="archive-outline" active={section === 'archive'}
+           <Drawer.Item label="Archive" icon="archive-outline" active={section === 'archive'}
             accessibilityLabel="Archive" accessibilityState={{ selected: section === 'archive' }}
-            onPress={() => onSelect('archive')} />
+             onPress={() => onSelect('archive')} />
+           <Drawer.Item label="Trash" icon="trash-can-outline" active={section === 'trash'} onPress={() => onSelect('trash')} />
+           <Divider style={{ margin: theme.spacing[4] }} />
+           <Text variant="labelLarge" style={{ marginHorizontal: theme.spacing[4] }}>Labels</Text>
+           <Drawer.Item label="Add label" icon="plus" onPress={onAddLabel} />
+           {labels.map((label) => <Drawer.Item key={label.id} label={label.name}
+             icon={({ size }) => <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: label.color }} />}
+             active={section === `label:${label.id}`} onPress={() => onSelect(`label:${label.id}`)} />)}
           <Divider style={{ margin: theme.spacing[4] }} />
           <Drawer.Item label="Settings" icon="cog-outline" accessibilityLabel="Settings"
             onPress={() => onSelect('settings')} />

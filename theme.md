@@ -21,8 +21,8 @@ pin actions have explicit labels. Keep decorative work off startup/save paths.
 
 Pastel note backgrounds and bundled/local images are defined in
 `src/theme/backgrounds.ts`. Keep text readable on images with a surface scrim.
-Keep the Pomelo brand centered, with a left-side hamburger opening a full-height
-push-out sidebar for Notes, Archive and Settings. It slides in alongside the page,
-reducing the main content width so the notes grid reflows, without a backdrop or
-overlay. Keep it open while switching note sections. Close it with its close button,
-the hamburger toggle or Back/Escape. Respect reduced motion. There is no bottom bar.
+Put note search in the top bar, flanked by navigation and the user avatar or
+Pomelo logo. The full-height sidebar organizes Notes, Archive, Trash, Labels
+and Settings. On narrow Android screens it overlays the notes and closes on an
+outside tap; otherwise it pushes the grid aside and can stay open while switching
+sections. Respect reduced motion. There is no bottom navigation bar.

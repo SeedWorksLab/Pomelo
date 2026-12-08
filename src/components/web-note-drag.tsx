@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 export interface WebNoteDragProps {
+  enabled?: boolean;
   children: ReactNode;
   onHover: (x: number, y: number) => void;
   onCancel: () => void;

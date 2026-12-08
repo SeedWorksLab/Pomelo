@@ -1,32 +1,48 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Image, LayoutAnimation, StyleSheet, View } from 'react-native';
+import { AppState, Image, LayoutAnimation, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router, useNavigation } from 'expo-router';
-import { ActivityIndicator, Appbar, Button, FAB, Menu, Searchbar, Text } from 'react-native-paper';
+import { ActivityIndicator, Appbar, Avatar, Button, Dialog, Portal, Searchbar, Text, TextInput } from 'react-native-paper';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NoteCard } from '../components/note-card';
-import { NavigationDrawer } from '../components/navigation-drawer';
+import { NavigationDrawer, type NoteSection } from '../components/navigation-drawer';
 import { useNoteDropPreview } from '../components/use-note-drop-preview';
 import { useReducedMotion } from '../components/use-reduced-motion';
-import { getNotes, moveNote, setNoteFlag } from '../database/notes';
-import { NOTE_LIMITS, type NotePreview } from '../models/note';
+import { eraseTrashedNote, getNotes, moveNote, purgeExpiredTrash, setNoteFlag, setNoteTrashed } from '../database/notes';
+import { createLabel, getLabels } from '../database/labels';
+import { NOTE_LIMITS, type Label, type NotePreview } from '../models/note';
 import { useAppTheme } from '../theme';
 import { planNoteMove } from '../services/note-order';
 import { getNoteGridLayout } from '../services/note-grid';
 import { onNotesChanged } from '../services/note-events';
+import { useCloud } from '../cloud/provider';
+import { AddNoteActions } from '../components/add-note-actions';
 
 export default function NotesScreen() {
   const theme = useAppTheme();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const overlayDrawer = Platform.OS === 'android' && width < 600;
+  const cloud = useCloud();
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState(false);
   const [adding, setAdding] = useState(false);
   const moving = useRef(false);
   const [search, setSearch] = useState('');
-  const [section, setSection] = useState<'notes' | 'archive'>('notes');
+  const [section, setSection] = useState<NoteSection>('notes');
+  const [labels, setLabels] = useState<Label[]>([]);
+  const [addingLabel, setAddingLabel] = useState(false);
+  const [labelName, setLabelName] = useState('');
+  const [labelColor, setLabelColor] = useState('#638645');
+  const [labelError, setLabelError] = useState('');
+  const [savingLabel, setSavingLabel] = useState(false);
+  const [erase, setErase] = useState<string | null>(null);
+  const labelId = section.startsWith('label:') ? section.slice(6) : null;
+  const filter = useMemo(() => labelId ? { labelId } : section === 'trash' ? 'trash' : section === 'archive', [labelId, section]);
+  const canMove = section === 'notes' || section === 'archive';
   const [notes, setNotes] = useState<NotePreview[]>([]);
-  const { gridRef, register, hover, layoutChanged, cancel, release, preview, dragging } = useNoteDropPreview(notes);
+  const { gridRef, register, hover, layoutChanged, cancel, release, preview, dragging, dragId } = useNoteDropPreview(notes);
   const reducedMotion = useReducedMotion();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +52,7 @@ export default function NotesScreen() {
   const [gridWidth, setGridWidth] = useState(0);
   const grid = getNoteGridLayout(gridWidth, theme.spacing[2], theme.spacing[1]);
   const cardDisplay = useMemo(() => ({ width: grid.cardWidth, preview, reducedMotion }), [grid.cardWidth, preview, reducedMotion]);
+  const displayNotes = preview && dragId ? planNoteMove(notes, dragId, preview.direction)?.notes ?? notes : notes;
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(query), 200);
@@ -45,7 +62,7 @@ export default function NotesScreen() {
   const refresh = useCallback(() => {
     const current = ++request.current;
     paging.current = true;
-    return getNotes(section === 'archive', search).then((rows) => {
+    return getNotes(filter, search).then((rows) => {
       if (current !== request.current) return;
       setError(null);
       setNotes(rows);
@@ -55,7 +72,15 @@ export default function NotesScreen() {
     }).finally(() => {
       if (current === request.current) { paging.current = false; setLoading(false); }
     });
-  }, [section, search]);
+  }, [filter, search]);
+
+  useEffect(() => {
+    const purge = () => { void purgeExpiredTrash().catch(() => setError('Could not clear expired trash.')); };
+    purge();
+    const listener = AppState.addEventListener('change', (state) => { if (state === 'active') purge(); });
+    void getLabels().then(setLabels).catch(() => setError('Could not load labels.'));
+    return () => listener.remove();
+  }, []);
 
   // The feed also mounts underneath a directly opened web editor.
   useEffect(() => {
@@ -73,7 +98,7 @@ export default function NotesScreen() {
     paging.current = true;
     const current = request.current;
     try {
-      const rows = await getNotes(section === 'archive', search, notes.length);
+      const rows = await getNotes(filter, search, notes.length);
       if (current !== request.current) return;
       setNotes((previous) => [...previous, ...rows]);
       setHasMore(rows.length === NOTE_LIMITS.page);
@@ -120,28 +145,41 @@ export default function NotesScreen() {
     const destination = release(uuid, x, y);
     if (destination) await reorder(uuid, destination.direction);
   }, [release, reorder]);
+  const animateHover = useCallback((uuid: string, x: number, y: number) => {
+    hover(uuid, x, y, !reducedMotion);
+  }, [hover, reducedMotion]);
+  const onTrash = useCallback(async (uuid: string, operation: 'trash' | 'restore' | 'erase') => {
+    if (operation === 'erase') { setErase(uuid); return; }
+    try { await setNoteTrashed(uuid, operation === 'trash'); await refresh(); }
+    catch { setError('Could not update trash. Try again.'); }
+  }, [refresh]);
+  const drawer = <NavigationDrawer visible={menu} section={section} labels={labels} onClose={() => setMenu(false)}
+    onAddLabel={() => { setLabelName(''); setLabelError(''); setAddingLabel(true); }}
+    onSelect={(destination) => {
+      if (destination === 'settings') { setMenu(false); router.push('/settings'); }
+      else { setSection(destination); if (overlayDrawer) setMenu(false); }
+    }} />;
 
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
       <View style={styles.workspace}>
-      <NavigationDrawer visible={menu} section={section} onClose={() => setMenu(false)}
-        onSelect={(destination) => {
-          if (destination === 'settings') { setMenu(false); router.push('/settings'); }
-          else setSection(destination);
-        }} />
-      <View style={styles.main}>
+       {!overlayDrawer && drawer}
+       <View style={styles.main} importantForAccessibility={overlayDrawer && menu ? 'no-hide-descendants' : 'auto'}>
       <Appbar.Header statusBarHeight={0}>
         <Appbar.Action icon="menu" accessibilityLabel={menu ? 'Hide navigation menu' : 'Open navigation menu'}
           accessibilityState={{ expanded: menu }} onPress={() => { setAdding(false); setMenu(!menu); }} />
-        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.spacing[2] }}>
-          <Image source={require('../../assets/pomelo-logo.jpg')} accessibilityLabel="Pomelo logo" style={{ width: 36, height: 36, borderRadius: theme.radii.medium }} />
-          <Text variant="titleLarge">Pomelo</Text>
-        </View>
-        <View style={{ width: 48 }} />
+         <Searchbar placeholder="Search notes" accessibilityLabel="Search local notes" value={query} onChangeText={setQuery}
+           style={{ flex: 1, height: 48 }} inputStyle={{ minHeight: 48 }} icon="magnify" />
+         {cloud.signedIn ? <Pressable accessibilityRole="button" accessibilityLabel="Account settings"
+           onPress={() => router.push({ pathname: '/settings', params: { page: 'account' } })}>
+           {cloud.picture ? <Avatar.Image size={36} source={{ uri: cloud.picture }} /> : <Avatar.Icon size={36} icon="account" />}
+         </Pressable> : <Image source={require('../../assets/pomelo-logo.jpg')} accessibilityLabel="Pomelo logo"
+           style={{ width: 36, height: 36, marginHorizontal: theme.spacing[2], borderRadius: theme.radii.medium }} />}
       </Appbar.Header>
       <View style={{ padding: theme.spacing[4], gap: theme.spacing[3] }}>
-        <Searchbar placeholder="Search notes" accessibilityLabel="Search local notes" value={query} onChangeText={setQuery} />
-        {section === 'archive' && <Text variant="titleMedium">Archive</Text>}
+         {section === 'archive' && <Text variant="titleMedium">Archive</Text>}
+         {section === 'trash' && <Text variant="titleMedium">Trash · Notes are deleted after 30 days</Text>}
+         {labelId && <Text variant="titleMedium">{labels.find((label) => label.id === labelId)?.name}</Text>}
         {error && <View accessibilityLiveRegion="polite">
           <Text style={{ color: theme.colors.error }}>{error}</Text>
           <Button onPress={() => void refresh()}>Retry</Button>
@@ -153,35 +191,73 @@ export default function NotesScreen() {
       }}>
       {loading ? <ActivityIndicator accessibilityLabel="Loading notes" /> : gridWidth > 0 && (
         <FlashList
-          data={notes} keyExtractor={(note) => note.uuid}
+           data={displayNotes} keyExtractor={(note) => note.uuid}
           numColumns={grid.columns}
-          masonry
+           masonry
+           optimizeItemArrangement={false}
           scrollEnabled={!dragging}
           maintainVisibleContentPosition={{ disabled: true }}
           contentContainerStyle={{ padding: theme.spacing[2], paddingBottom: 100 }}
           onScroll={layoutChanged}
           extraData={cardDisplay}
           renderItem={({ item }) => <NoteCard note={item} width={grid.cardWidth} onOpen={openNote} onFlag={changeFlag} onMove={reorder}
-            onDrop={drop} onHover={hover} onCancel={cancel} onRegister={register} reducedMotion={reducedMotion}
+             onDrop={drop} onHover={animateHover} onCancel={cancel} onRegister={register} reducedMotion={reducedMotion}
+             canMove={canMove} onTrash={onTrash}
             insertAt={preview?.target === item.uuid ? (preview.after ? 'bottom' : 'top') : undefined} />}
           ListEmptyComponent={<Text variant="bodyLarge">
-            {search ? 'No matching notes.' : section === 'archive' ? 'No archived notes.' : 'A little space for your thoughts. Create your first note.'}
+             {search || labelId ? 'No matching notes.' : section === 'trash' ? 'Trash is empty.' :
+               section === 'archive' ? 'No archived notes.' : 'A little space for your thoughts. Create your first note.'}
           </Text>}
           ListFooterComponent={hasMore ? <Button onPress={() => void loadMore()}>Load more</Button> : null}
           keyboardShouldPersistTaps="handled"
         />
       )}
       </View>
-      <View style={{ position: 'absolute', right: theme.spacing[4] + insets.right, bottom: theme.spacing[4] + insets.bottom }}>
-        <Menu visible={adding} onDismiss={() => setAdding(false)} anchor={
-          <FAB icon="plus" accessibilityLabel="Add note" onPress={() => setAdding(true)} />
-        } anchorPosition="top">
-          <Menu.Item leadingIcon="text" title="Text note" onPress={() => { setAdding(false); router.push('/note'); }} />
-          <Menu.Item leadingIcon="checkbox-marked-outline" title="Checklist" onPress={() => { setAdding(false); router.push({ pathname: '/note', params: { kind: 'checklist' } }); }} />
-        </Menu>
-      </View>
-      </View>
-      </View>
+       {section !== 'trash' && <View style={{ position: 'absolute', right: theme.spacing[4] + insets.right, bottom: theme.spacing[4] + insets.bottom }}>
+         <AddNoteActions expanded={adding} onToggle={() => setAdding(!adding)} onAdd={(kind) => {
+           setAdding(false);
+           router.push({ pathname: '/note', params: { kind, ...(labelId ? { labelId } : {}) } });
+         }} />
+       </View>}
+       </View>
+       {overlayDrawer && menu && <Pressable accessibilityLabel="Close navigation menu" accessibilityRole="button"
+         onPress={() => setMenu(false)} style={[StyleSheet.absoluteFill, { backgroundColor: '#0006' }]} />}
+       {overlayDrawer && <View pointerEvents={menu ? 'auto' : 'none'} style={styles.overlay}>
+         {drawer}
+       </View>}
+       </View>
+       <Portal>
+         <Dialog visible={addingLabel} dismissable={!savingLabel} onDismiss={() => setAddingLabel(false)}>
+           <Dialog.Title>New label</Dialog.Title>
+           <Dialog.Content>
+             <TextInput label="Name" value={labelName} onChangeText={setLabelName} maxLength={80} />
+             <TextInput label="Color (#RRGGBB)" value={labelColor} onChangeText={setLabelColor} maxLength={7} autoCapitalize="none" />
+             {!!labelError && <Text accessibilityLiveRegion="polite">{labelError}</Text>}
+           </Dialog.Content>
+           <Dialog.Actions>
+             <Button disabled={savingLabel} onPress={() => setAddingLabel(false)}>Cancel</Button>
+             <Button disabled={savingLabel} onPress={async () => {
+               setSavingLabel(true);
+               try { await createLabel(labelName, labelColor); setLabels(await getLabels()); setAddingLabel(false); }
+               catch { setLabelError('Enter a name and a color such as #638645.'); }
+               finally { setSavingLabel(false); }
+             }}>Add label</Button>
+           </Dialog.Actions>
+         </Dialog>
+         <Dialog visible={erase !== null} onDismiss={() => setErase(null)}>
+           <Dialog.Title>Delete permanently?</Dialog.Title>
+           <Dialog.Content><Text>You can’t restore this note after deleting it.</Text></Dialog.Content>
+           <Dialog.Actions>
+             <Button onPress={() => setErase(null)}>Cancel</Button>
+             <Button onPress={async () => {
+               if (!erase) return;
+               setErase(null);
+               try { await eraseTrashedNote(erase); await refresh(); }
+               catch { setError('Could not delete the note. Try again.'); }
+             }}>Delete permanently</Button>
+           </Dialog.Actions>
+         </Dialog>
+       </Portal>
     </SafeAreaView>
   );
 }
@@ -191,4 +267,5 @@ const styles = StyleSheet.create({
   workspace: { flex: 1, flexDirection: 'row', overflow: 'hidden' },
   main: { flex: 1, minWidth: 0, overflow: 'hidden' },
   grid: { flex: 1 },
+  overlay: { position: 'absolute', top: 0, bottom: 0, left: 0 },
 });

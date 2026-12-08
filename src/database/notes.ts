@@ -24,6 +24,9 @@ interface NoteRow {
   kind: Note['kind'];
   items_json: string;
   background: string;
+  label_id: string | null;
+  trashed_at: string | null;
+  format_json: string;
 }
 
 function rowToNote(row: NoteRow): Note {
@@ -32,6 +35,7 @@ function rowToNote(row: NoteRow): Note {
     pinned: row.pinned === 1, archived: row.archived === 1,
     createdAt: row.created_at, updatedAt: row.updated_at, deletedAt: row.deleted_at,
     kind: row.kind, items: JSON.parse(row.items_json || '[]') as Note['items'], background: row.background,
+    labelId: row.label_id, trashedAt: row.trashed_at, formats: JSON.parse(row.format_json) as Note['formats'],
   };
 }
 
@@ -39,24 +43,31 @@ export async function getNote(uuid: string, db?: SQLiteDatabase): Promise<Note |
   if (!db) return serializeWrite(async () => getNote(uuid, await getDatabase()));
   const database = db ?? (await getDatabase());
   const row = await database.getFirstAsync<NoteRow>(
-    'SELECT * FROM notes WHERE uuid = ? AND deleted_at IS NULL', uuid,
+    'SELECT * FROM notes WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL', uuid,
   );
   return row ? rowToNote(row) : null;
 }
 
+export type NoteFilter = boolean | 'trash' | { labelId: string };
+
 export async function getNotes(
-  archived: boolean, search: string, offset = 0, db?: SQLiteDatabase,
+  archived: NoteFilter, search: string, offset = 0, db?: SQLiteDatabase,
 ): Promise<NotePreview[]> {
   if (!db) return serializeWrite(async () => getNotes(archived, search, offset, await getDatabase()));
   const database = db ?? (await getDatabase());
   const pattern = `%${escapeSearchQuery(search)}%`;
+  const filter = archived === 'trash' ? 'trashed_at IS NOT NULL' : typeof archived === 'object'
+    ? 'trashed_at IS NULL AND label_id = ?' : 'trashed_at IS NULL AND archived = ?';
+  const args = archived === 'trash' ? [] : [typeof archived === 'object' ? archived.labelId : archived ? 1 : 0];
+  if (archived === 'trash') await purgeExpiredTrash(new Date(), database);
   const rows = await database.getAllAsync<NoteRow>(
     `SELECT uuid, title, substr(body, 1, ?) AS body, pinned, archived,
-      created_at, updated_at, deleted_at, kind, '[]' AS items_json, background FROM notes
-      WHERE deleted_at IS NULL AND archived = ?
+      created_at, updated_at, deleted_at, kind, '[]' AS items_json, background, label_id, trashed_at,
+      json_object('title', json_extract(format_json, '$.title'), 'body', json_extract(format_json, '$.body')) AS format_json FROM notes
+      WHERE deleted_at IS NULL AND ${filter}
       AND (title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')
       ORDER BY pinned DESC, position ASC, updated_at DESC, uuid ASC LIMIT ? OFFSET ?`,
-    NOTE_LIMITS.preview, archived ? 1 : 0, pattern, pattern, NOTE_LIMITS.page, offset,
+    NOTE_LIMITS.preview, ...args, pattern, pattern, NOTE_LIMITS.page, offset,
   );
   return rows.map((row) => {
     const { body, ...note } = rowToNote(row);
@@ -72,15 +83,15 @@ export async function createNote(input: NoteInput, db?: SQLiteDatabase): Promise
   const now = new Date().toISOString();
   // SQLite generates a random UUID v4 locally, with no native crypto dependency.
   const row = await database.getFirstAsync<{ uuid: string }>(
-    `INSERT INTO notes (uuid, title, body, created_at, updated_at, kind, items_json, background, position)
+    `INSERT INTO notes (uuid, title, body, created_at, updated_at, kind, items_json, background, label_id, format_json, position)
       VALUES (
         lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' ||
         substr(lower(hex(randomblob(2))), 2) || '-' ||
         substr('89ab', (random() & 3) + 1, 1) || substr(lower(hex(randomblob(2))), 2) ||
-        '-' || lower(hex(randomblob(6))), ?, ?, ?, ?, ?, ?, ?,
+         '-' || lower(hex(randomblob(6))), ?, ?, ?, ?, ?, ?, ?, ?, ?,
         (SELECT COALESCE(MIN(position), 0) - 1 FROM notes)
       ) RETURNING uuid`, input.title, noteBody(input), now, now, input.kind ?? 'text',
-    JSON.stringify(input.items ?? []), input.background ?? 'default',
+     JSON.stringify(input.items ?? []), input.background ?? 'default', input.labelId ?? null, JSON.stringify(input.formats ?? {}),
   );
   if (!row) throw new Error('The note could not be saved.');
   return row.uuid;
@@ -92,9 +103,10 @@ export async function updateNote(uuid: string, input: NoteInput, db?: SQLiteData
   if (problem) throw new Error(problem);
   const database = db ?? (await getDatabase());
   const result = await database.runAsync(
-    'UPDATE notes SET title = ?, body = ?, updated_at = ?, kind = ?, items_json = ?, background = ? WHERE uuid = ? AND deleted_at IS NULL',
+    `UPDATE notes SET title = ?, body = ?, updated_at = ?, kind = ?, items_json = ?, background = ?, label_id = ?, format_json = ?
+      WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL`,
     input.title, noteBody(input), new Date().toISOString(), input.kind ?? 'text',
-    JSON.stringify(input.items ?? []), input.background ?? 'default', uuid,
+    JSON.stringify(input.items ?? []), input.background ?? 'default', input.labelId ?? null, JSON.stringify(input.formats ?? {}), uuid,
   );
   if (result.changes !== 1) throw new Error('The note no longer exists.');
 }
@@ -114,7 +126,7 @@ export async function saveNoteDraft(input: NoteInput, base: Note | null): Promis
         const current = await getNote(id, db);
         const merged = current && mergeNotes({ ...base, position: 0 },
           { ...base, ...input, body: noteBody(input), position: 0 }, { ...current, position: 0 });
-        if (merged) await updateNote(id, merged.note, db);
+         if (merged) await updateNote(id, { ...merged.note, labelId: input.labelId, formats: input.formats }, db);
         if (!merged || merged.conflict) {
           id = await createNote({ ...input, title: `${input.title.slice(0, 174)} (conflict copy)` }, db);
         }
@@ -180,6 +192,29 @@ export async function deleteNote(uuid: string, db?: SQLiteDatabase): Promise<voi
   const result = await database.runAsync('UPDATE notes SET deleted_at = ?, updated_at = ? WHERE uuid = ? AND deleted_at IS NULL',
     now, now, uuid);
   if (result.changes !== 1) throw new Error('The note no longer exists.');
+}
+
+export async function setNoteTrashed(uuid: string, trashed: boolean, db?: SQLiteDatabase): Promise<void> {
+  if (!db) return localWrite((database) => setNoteTrashed(uuid, trashed, database));
+  const result = await db.runAsync('UPDATE notes SET trashed_at = ? WHERE uuid = ? AND deleted_at IS NULL',
+    trashed ? new Date().toISOString() : null, uuid);
+  if (result.changes !== 1) throw new Error('The note no longer exists.');
+}
+
+const eraseTrash = `UPDATE notes SET title = '', body = '', items_json = '[]', background = 'default',
+  label_id = NULL, format_json = '{}', trashed_at = NULL, updated_at = ?, deleted_at = ?
+  WHERE deleted_at IS NULL AND trashed_at IS NOT NULL`;
+
+export async function eraseTrashedNote(uuid: string, db?: SQLiteDatabase): Promise<void> {
+  if (!db) return localWrite((database) => eraseTrashedNote(uuid, database));
+  const now = new Date().toISOString();
+  await db.runAsync(`${eraseTrash} AND uuid = ?`, now, now, uuid);
+}
+
+export async function purgeExpiredTrash(now = new Date(), db?: SQLiteDatabase): Promise<void> {
+  if (!db) return localWrite((database) => purgeExpiredTrash(now, database));
+  const cutoff = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+  await db.runAsync(`${eraseTrash} AND trashed_at <= ?`, now.toISOString(), now.toISOString(), cutoff);
 }
 
 export async function setNoteFlag(
