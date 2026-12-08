@@ -2,13 +2,13 @@
   "expo": {
     "name": "Pomelo",
     "slug": "pomelo",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "icon": "./assets/pomelo-logo.jpg",
     "scheme": "pomelo",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "lab.seedworks.pomelo",
-      "versionCode": 3,
+      "versionCode": 4,
       "softwareKeyboardLayoutMode": "resize",
       "allowBackup": false,
       "blockedPermissions": [
@@ -35,7 +35,10 @@
           "image": "./assets/pomelo-splash.png",
           "imageWidth": 120,
           "backgroundColor": "#F8F6ED",
-          "dark": { "image": "./assets/pomelo-splash.png", "backgroundColor": "#1A1D16" }
+          "dark": {
+            "image": "./assets/pomelo-splash.png",
+            "backgroundColor": "#1A1D16"
+          }
         }
       ],
       [
