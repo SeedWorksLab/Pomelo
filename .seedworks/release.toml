@@ -1,0 +1,64 @@
+schema = 1
+
+[app]
+name = "Pomelo"
+slug = "pomelo"
+repo = "SeedWorksLab/Pomelo"
+description = "Private, local-first notes and checklists."
+
+[release]
+tag_prefix = "v"
+staging_dir = "build/releases"
+title = "{name} {version}"
+checksums = true
+ordered_assets = true
+
+[version]
+command = ["node", "scripts/update-version.js", "{version}"]
+version_file = "app.json"
+version_path = "expo.version"
+version_code_path = "expo.android.versionCode"
+commit_paths = ["app.json"]
+
+[git]
+remote = "origin"
+commit_message = "Release {tag} (build {version_code})"
+tag_message = "{name} release {tag} (build {version_code})"
+
+[requirements]
+tools = ["node", "npm", "npx"]
+android_sdk = true
+java = true
+android_cmake = "3.22.1"
+android_ndk = "27.1.12297006"
+
+[build.env]
+CI = "1"
+EXPO_NO_TELEMETRY = "1"
+
+[[build.steps]]
+name = "Check app"
+run = ["npm", "run", "check"]
+
+[[build.steps]]
+name = "Verify web export"
+needs = ["Check app"]
+run = ["npm", "run", "export:web"]
+
+[[build.steps]]
+name = "Generate native Android project"
+needs = ["Verify web export"]
+run = ["npx", "expo", "prebuild", "--platform", "android", "--clean", "--no-install"]
+
+[[build.steps]]
+name = "Build universal APK"
+needs = ["Generate native Android project"]
+cwd = "android"
+run = ["./gradlew", ":app:assembleRelease", "--no-daemon"]
+
+[[artifacts]]
+path = "android/app/build/outputs/apk/release/app-release.apk"
+name = "pomelo-{version}.apk"
+build_steps = ["Build universal APK"]
+platform = "Android"
+purpose = "Universal APK for manual sideloading, signed with the Expo debug keystore."

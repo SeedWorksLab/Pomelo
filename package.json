@@ -6,6 +6,13 @@
     "node": ">=22.13.0"
   },
   "main": "expo-router/entry",
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": ["expo-sqlite"]
+      }
+    }
+  },
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
@@ -14,7 +21,8 @@
     "lint": "expo lint",
     "test": "jest",
     "check": "npm run typecheck && npm run lint && npm test -- --runInBand",
-    "export:web": "expo export --platform web"
+    "export:web": "expo export --platform web",
+    "release": "bash release.sh"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

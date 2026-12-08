@@ -54,6 +54,30 @@ Web SQLite requires `SharedArrayBuffer`: serve with
 `Cross-Origin-Embedder-Policy: require-corp`. Browser data may be evicted.
 An export compiling successfully is not proof of browser/device functionality.
 
+## Release workflow
+
+Pomelo is discoverable in SeedWorks Release Studio (`seed ui`) through
+`.seedworks/release.toml`. Install dependencies with `npm ci`, put the shared
+`Dev/bin/seed` on `PATH`, and install JDK 21, the Android SDK, NDK
+`27.1.12297006` and CMake `3.22.1`. GitHub drafts also require an authenticated
+`gh` CLI. For optional cloud configuration, see [Seed Cloud setup](docs/seed-cloud.md).
+
+```sh
+npm run release -- patch --dry-run          # Preview the next version and build plan
+npm run release -- 0.1.0 --skip-git        # Build only (use the current app.json version)
+```
+
+For a GitHub draft, review and commit the changes and `release-notes/<version>.md`
+first, then run `npm run release -- <version> --github --agent-notes` with the
+actual version. This bumps the Expo version and Android build number, runs the
+checks and web export, regenerates `android/`, builds the APK, and commits,
+tags and pushes the release. `seed` stages the versioned APK, checksums and
+notes under `build/releases/`. Review the draft before publishing.
+
+The universal APK is for manual sideloading. Like Grape, it builds SQLite
+from source for the included Android architectures and uses Expo’s default
+debug signing key. Production distribution needs a stable private signing key.
+
 See [product scope](PRODUCT.md), [privacy boundaries](docs/privacy.md),
 [cloud roadmap](docs/seed-cloud.md), [theme rules](theme.md), and
 [development conventions](AGENTS.md).
