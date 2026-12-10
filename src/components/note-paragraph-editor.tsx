@@ -1,16 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Platform, StyleSheet, TextInput } from 'react-native';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { NOTE_LIMITS, type NoteFormats } from '../models/note';
 import { paragraphFormat, paragraphKey, spliceParagraphs } from '../services/note-paragraphs';
 import { textFormatStyle } from '../services/text-format';
 import { useAppTheme } from '../theme';
+import { useLanguage } from '../theme/language';
 
-export function NoteParagraphEditor({ body, formats, ink, hint, disabled, onFocus, onEdit }: {
+export function NoteParagraphEditor({ body, formats, ink, hint, disabled, onFocus, onEdit, footer }: {
   body: string; formats: NoteFormats; ink: string; hint: string; disabled: boolean;
   onFocus: (field: string) => void; onEdit: (body: string, formats: NoteFormats) => void;
+  footer?: ReactElement;
 }) {
   const theme = useAppTheme();
+  const { t } = useLanguage();
   const lines = useMemo(() => body.split('\n'), [body]);
   const inputs = useRef(new Map<number, TextInput>());
   const list = useRef<FlashListRef<string>>(null);
@@ -30,11 +33,11 @@ export function NoteParagraphEditor({ body, formats, ink, hint, disabled, onFocu
     return () => cancelAnimationFrame(timer);
   }, [focus]);
 
-  return <FlashList ref={list} data={lines} keyExtractor={(_, index) => String(index)} extraData={formats}
+  return <FlashList ref={list} data={lines} keyExtractor={(_, index) => String(index)} extraData={formats} ListFooterComponent={footer}
     keyboardShouldPersistTaps="always" contentContainerStyle={{ paddingHorizontal: theme.spacing[3], paddingVertical: theme.spacing[2] }}
     renderItem={({ item: value, index }) => <TextInput
       ref={(input) => { if (input) inputs.current.set(index, input); else inputs.current.delete(index); }}
-      placeholder={lines.length === 1 ? 'Take a note…' : undefined}
+      placeholder={lines.length === 1 ? t('paragraph') : undefined}
       accessibilityLabel={`Note paragraph ${index + 1}`}
       multiline underlineColorAndroid="transparent" placeholderTextColor={hint}
       style={[theme.fonts.bodyLarge, styles.paragraph, textFormatStyle(paragraphFormat(formats, index), ink)]}

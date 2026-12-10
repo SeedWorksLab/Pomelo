@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Image, LayoutAnimation, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { AppState, LayoutAnimation, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router, useNavigation } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { ActivityIndicator, Appbar, Avatar, Button, Dialog, Portal, Searchbar, Text, TextInput } from 'react-native-paper';
+import { ActivityIndicator, Appbar, Button, Dialog, Portal, Searchbar, Text, TextInput } from 'react-native-paper';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NoteCard } from '../components/note-card';
 import { NavigationDrawer, type NoteSection } from '../components/navigation-drawer';
@@ -18,9 +18,13 @@ import { getNoteGridLayout } from '../services/note-grid';
 import { onNotesChanged } from '../services/note-events';
 import { useCloud } from '../cloud/provider';
 import { AddNoteActions } from '../components/add-note-actions';
+import { AccountMenu } from '../components/account-menu';
+import { useLanguage } from '../theme/language';
+import { hostedWeb } from '../cloud/seed-login';
 
 export default function NotesScreen() {
   const theme = useAppTheme();
+  const { t } = useLanguage();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -52,7 +56,9 @@ export default function NotesScreen() {
   const paging = useRef(false);
   const [gridWidth, setGridWidth] = useState(0);
   const grid = getNoteGridLayout(gridWidth, theme.spacing[2], theme.spacing[1]);
-  const cardDisplay = useMemo(() => ({ width: grid.cardWidth, preview, reducedMotion }), [grid.cardWidth, preview, reducedMotion]);
+  const labelsById = useMemo(() => new Map(labels.map((label) => [label.id, label])), [labels]);
+  const cardDisplay = useMemo(() => ({ width: grid.cardWidth, preview, reducedMotion, labelsById }),
+    [grid.cardWidth, preview, reducedMotion, labelsById]);
   const displayNotes = preview && dragId ? planNoteMove(notes, dragId, preview.direction)?.notes ?? notes : notes;
 
   useEffect(() => {
@@ -172,18 +178,19 @@ export default function NotesScreen() {
        {!overlayDrawer && drawer}
        <View style={styles.main} importantForAccessibility={overlayDrawer && menu ? 'no-hide-descendants' : 'auto'}>
       <Appbar.Header statusBarHeight={0}>
-        <Appbar.Action icon="menu" accessibilityLabel={menu ? 'Hide navigation menu' : 'Open navigation menu'}
+         <Appbar.Action icon="menu" accessibilityLabel={menu ? t('closeMenu') : t('openMenu')}
           accessibilityState={{ expanded: menu }} onPress={() => { setAdding(false); setMenu(!menu); }} />
-         <Searchbar placeholder="Search notes" accessibilityLabel="Search local notes" value={query} onChangeText={setQuery}
+          <Searchbar placeholder={t('search')} accessibilityLabel={t('search')} value={query} onChangeText={setQuery}
            style={{ flex: 1, height: 48 }} inputStyle={{ minHeight: 48 }} icon="magnify" />
-         {cloud.signedIn ? <Pressable accessibilityRole="button" accessibilityLabel="Account settings"
-           onPress={() => router.push({ pathname: '/settings', params: { page: 'account' } })}>
-           {cloud.picture ? <Avatar.Image size={36} source={{ uri: cloud.picture }} /> : <Avatar.Icon size={36} icon="account" />}
-         </Pressable> : <Image source={require('../../assets/pomelo-logo.jpg')} accessibilityLabel="Pomelo logo"
-           style={{ width: 36, height: 36, marginHorizontal: theme.spacing[2], borderRadius: theme.radii.medium }} />}
+          <AccountMenu />
       </Appbar.Header>
       <View style={{ padding: theme.spacing[4], gap: theme.spacing[3] }}>
-         {section === 'archive' && <Text variant="titleMedium">Archive</Text>}
+          {hostedWeb() && cloud.signedIn && <Text variant="labelSmall" accessibilityLiveRegion="polite">
+            {t(cloud.error ? 'syncError' : cloud.busy || !cloud.lastSyncedAt ? 'syncing' : 'synced')}{cloud.error ? ` · ${cloud.error}` : ''}
+          </Text>}
+          {cloud.client.canShare && section === 'notes' && <Button icon="account-multiple-outline"
+            style={{ alignSelf: 'flex-start' }} onPress={() => router.push('./shared')}>{t('shared')}</Button>}
+          {section === 'archive' && <Text variant="titleMedium">{t('archive')}</Text>}
          {section === 'trash' && <Text variant="titleMedium">Trash · Notes are deleted after 30 days</Text>}
          {labelId && <Text variant="titleMedium">{labels.find((label) => label.id === labelId)?.name}</Text>}
         {error && <View accessibilityLiveRegion="polite">
@@ -206,7 +213,8 @@ export default function NotesScreen() {
           contentContainerStyle={{ padding: theme.spacing[2], paddingBottom: 100 }}
           onScroll={layoutChanged}
           extraData={cardDisplay}
-          renderItem={({ item }) => <NoteCard note={item} width={grid.cardWidth} onOpen={openNote} onFlag={changeFlag} onMove={reorder}
+           renderItem={({ item }) => <NoteCard note={item} label={item.labelId ? labelsById.get(item.labelId) : undefined}
+             width={grid.cardWidth} onOpen={openNote} onFlag={changeFlag} onMove={reorder}
              onDrop={drop} onHover={animateHover} onCancel={cancel} onRegister={register} reducedMotion={reducedMotion}
              canMove={canMove} onTrash={onTrash}
             insertAt={preview?.target === item.uuid ? (preview.after ? 'bottom' : 'top') : undefined} />}

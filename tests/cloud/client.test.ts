@@ -1,7 +1,7 @@
 import { SeedCloudClient } from '../../src/cloud/client';
 import { cloudRequest, CloudHttpError, CloudResponseLimitError } from '../../src/cloud/transport';
 import { readCustomSession, readRefreshToken, removeRefreshToken, storeCustomSession, storeRefreshToken } from '../../src/cloud/session-storage';
-import { applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, setCloudEnabled } from '../../src/database/cloud-sync';
+import { applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, hasPendingNotes, setCloudEnabled } from '../../src/database/cloud-sync';
 import type { SyncNote } from '../../src/cloud/sync-model';
 
 jest.mock('../../src/cloud/transport', () => ({
@@ -18,6 +18,7 @@ jest.mock('../../src/cloud/session-storage', () => ({
 }));
 jest.mock('../../src/database/cloud-sync', () => ({
   applyRemotePage: jest.fn(), bindCloudOwner: jest.fn(), getBoundOrigin: jest.fn(), getCloudState: jest.fn(), getPendingNotes: jest.fn(), setCloudEnabled: jest.fn(),
+  hasPendingNotes: jest.fn().mockResolvedValue(false),
 }));
 const owner = '928d18a6-39fa-4e21-a2ab-071d493a6729';
 const session = {
@@ -38,6 +39,7 @@ beforeEach(() => {
   jest.mocked(getCloudState).mockResolvedValue({ owner, cursor: 0, enabled: 1 });
   jest.mocked(getBoundOrigin).mockResolvedValue(null);
   jest.mocked(getPendingNotes).mockResolvedValue([]);
+  jest.mocked(hasPendingNotes).mockImplementation(async () => !!(await getPendingNotes()).length);
   jest.mocked(applyRemotePage).mockResolvedValue(false);
   http.mockImplementation(async (path) => {
     if (path.startsWith('/auth/v1/token')) return session;

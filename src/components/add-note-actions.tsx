@@ -3,11 +3,13 @@ import { Animated, View } from 'react-native';
 import { FAB } from 'react-native-paper';
 import { useAppTheme } from '../theme';
 import { useReducedMotion } from './use-reduced-motion';
+import { useLanguage } from '../theme/language';
 
 export function AddNoteActions({ expanded, onToggle, onAdd }: {
   expanded: boolean; onToggle: () => void; onAdd: (kind: 'text' | 'checklist') => void;
 }) {
   const theme = useAppTheme();
+  const { t } = useLanguage();
   const reduced = useReducedMotion();
   const [progress] = useState(() => [new Animated.Value(0), new Animated.Value(0)]);
   useEffect(() => {
@@ -23,9 +25,9 @@ export function AddNoteActions({ expanded, onToggle, onAdd }: {
         progress[index].interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
     }}>
       <FAB size="small" icon={kind === 'text' ? 'text' : 'checkbox-marked-outline'}
-        label={kind === 'text' ? 'Text note' : 'Checklist'} onPress={() => onAdd(kind)} />
+        label={t(kind === 'text' ? 'text' : 'checklist')} onPress={() => onAdd(kind)} />
     </Animated.View>)}
-    <FAB icon={expanded ? 'close' : 'plus'} accessibilityLabel={expanded ? 'Close add note options' : 'Add note'}
+    <FAB icon={expanded ? 'close' : 'plus'} accessibilityLabel={expanded ? t('cancel') : t('add')}
       accessibilityState={{ expanded }} onPress={onToggle} />
   </View>;
 }

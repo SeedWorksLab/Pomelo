@@ -9,11 +9,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CloudSettings } from '../components/cloud-settings';
 import { ReleaseNotes } from '../components/release-notes';
 import { UpdateSettings } from '../components/update-settings';
+import { languages, useLanguage, type Language } from '../theme/language';
 
 export default function SettingsScreen() {
   const { preferences, error: loadError, update } = usePreferences();
   const { page } = useLocalSearchParams<{ page?: string }>();
   const theme = useAppTheme();
+  const { t, language, set } = useLanguage();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -30,11 +32,18 @@ export default function SettingsScreen() {
   };
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1 }}>
   <ScrollView contentContainerStyle={{ padding: theme.spacing[4], gap: theme.spacing[4] }}>
-    {!page && (['account', 'appearance', 'releases', 'updates', 'about'] as const).map((section) => <List.Item key={section}
-      title={{ account: 'Account', appearance: 'Appearance', releases: 'Release notes', updates: 'Android updates', about: 'About' }[section]}
+    {!page && (['account', 'appearance', 'language', 'releases', 'updates', 'about'] as const).map((section) => <List.Item key={section}
+      title={t(section === 'releases' ? 'releaseNotes' : section)}
       right={(props) => <List.Icon {...props} icon="chevron-right" />}
       onPress={() => router.push({ pathname: '/settings', params: { page: section } })} />)}
     {page === 'account' && <CloudSettings />}
+    {page === 'language' && <>
+      <Text variant="titleLarge">{t('language')}</Text>
+      {(Object.entries(languages) as [Language, string][]).map(([code, label]) => <List.Item key={code} title={label}
+        accessibilityState={{ selected: language === code }} onPress={() => void set(code).catch(() => setError('Could not save your language.'))}
+        right={language === code ? (props) => <List.Icon {...props} icon="check" /> : undefined} />)}
+      {!!error && <Text accessibilityLiveRegion="polite">{error}</Text>}
+    </>}
     {page === 'releases' && <ReleaseNotes />}
     {page === 'updates' && <UpdateSettings />}
     {page === 'appearance' && <>

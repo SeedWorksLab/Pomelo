@@ -63,15 +63,18 @@ The transport requires explicit opt-in, validates every request, uses Expo's
 streaming fetch, rejects redirects (`redirect: 'error'`), omits ambient cookies,
 and enforces a 15-second timeout and 2 MB streamed response limit. It never logs
 payloads. Avatars are own-account processed PNG data, not remotely loaded URLs.
-Native refresh tokens use SecureStore; web sessions are memory-only. Sign-out
-disables restoration and retains local notes.
+Native refresh tokens use SecureStore. The official hosted app stores only its
+verified Seed OAuth session in the initiating browser tab’s `sessionStorage` to
+reopen notes on reload. Other browser sessions remain memory-only. Sign-out
+clears the session and prevents the hosted app from displaying the retained local
+notebook until sign-in. Browser storage is not encrypted by Pomelo.
 OS-level egress isolation is not supplied by Expo or Android's INTERNET
 permission; platform enforcement and traffic inspection remain release work.
 ESLint restrictions deter accidental fetch/WebSocket usage but cannot police
 native dependencies, indirect access or malicious code.
 
-Auth uses Seed email/password native sessions, not a third-party identity provider.
-Their existing platform-wide authority is not OAuth app isolation. Credential
+Seed sign-in uses a public Pomelo OAuth client with PKCE and an exact callback.
+Existing email/password sessions have platform-wide authority and are not OAuth app isolation. Credential
 storage, refresh, redirect/egress behavior and disabling access require staging
 and release-device verification before shipping.
 Do not send notes, usage counts or device details just because the shared
@@ -82,9 +85,19 @@ Remote Pomelo tables need per-user RLS, narrowly granted RPCs, registration in
 `public.seed_apps`, and schema exposure in the central `../Supabase` repository.
 The SQL handoff is `release-plans/seed-cloud-backend.md`. This change does not
 modify or deploy that backend. No E2EE is implemented; cloud plaintext access is
-disclosed before opt-in. Imported images, device preferences, labels, text
-styles, checklist indentation and recoverable Trash are not synced. Permanent
+disclosed before opt-in. Imported images, device preferences, labels and
+recoverable Trash are not synced. Supported formatting and indentation sync
+only for notes deliberately shared with collaborators. Permanent
 deletion uses the existing sync tombstone when sync is enabled.
+
+## Shared notes
+
+Invitations look up another confirmed Seed account by email. The recipient
+must accept in Pomelo before receiving note content. Owners can change roles or
+remove access; recipients can leave. The server checks authorization for every
+read and edit. Personal labels and local pictures remain on the device.
+Revocation prevents further reads through Pomelo; it cannot erase content a
+recipient has already seen or copied. Usage statistics are not uploaded.
 
 ## GitHub release notes and Android updates
 

@@ -3,7 +3,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { MIGRATIONS } from '../../src/database/migrations';
 import { getDatabase } from '../../src/database/database';
 import { applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes } from '../../src/database/cloud-sync';
-import { createNote, deleteNote, getNote, moveNote, saveNoteDraft, setNoteFlag, updateNote } from '../../src/database/notes';
+import { createNote, deleteNote, getNote, moveNote, publishSharedStyle, saveNoteDraft, setNoteFlag, updateNote } from '../../src/database/notes';
 
 jest.mock('../../src/database/database', () => ({ getDatabase: jest.fn() }));
 const owner = '928d18a6-39fa-4e21-a2ab-071d493a6729';
@@ -26,6 +26,21 @@ beforeEach(() => {
   jest.mocked(getDatabase).mockResolvedValue(db);
 });
 afterEach(() => { sqlite.close(); jest.useRealTimers(); });
+
+it('syncs styling only after explicit sharing and applies an editor’s remote style', async () => {
+  await bindCloudOwner(owner);
+  const id = await createNote({ title: 'Notebook', body: 'Example', background: '#112233', formats: { body: { italic: true } } });
+  const [unshared] = await getPendingNotes();
+  expect(unshared.note).not.toHaveProperty('sharedStyle');
+  await applyRemotePage(owner, [{ revision: 1, note: unshared.note }], 1, [unshared]);
+  await publishSharedStyle(id);
+  const [shared] = await getPendingNotes();
+  expect(shared.note.sharedStyle).toEqual({ color: '#112233', formats: { body: { italic: true } }, indentation: [] });
+  await applyRemotePage(owner, [{ revision: 2, note: shared.note }], 2, [shared]);
+  await applyRemotePage(owner, [{ revision: 3, note: { ...shared.note,
+    sharedStyle: { color: null, formats: { body: { bold: true } }, indentation: [] } } }], 3);
+  expect(await getNote(id)).toMatchObject({ formats: { body: { bold: true } }, background: 'default' });
+});
 
 it('binds the notebook journal to both account and exact server', async () => {
   await bindCloudOwner(owner, 'https://custom.example.test');

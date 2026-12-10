@@ -1,7 +1,8 @@
 import type { Note } from '../models/note';
 import { noteBody } from '../services/note-service';
+import type { SharedStyle } from './shared-style';
 
-export interface SyncNote extends Note { position: number }
+export interface SyncNote extends Note { position: number; sharedStyle?: SharedStyle }
 export interface RemoteNote { revision: number; note: SyncNote }
 export interface PendingNote { version: number; baseRevision: number; note: SyncNote }
 
@@ -43,6 +44,13 @@ export function mergeNotes(base: SyncNote | null, local: SyncNote, remote: SyncN
     position: choose(base.position, local.position, remote.position),
     updatedAt: [local.updatedAt, remote.updatedAt].sort().at(-1)!,
   };
+  if (base.formats || local.formats || remote.formats) {
+    note.formats = choose(base.formats, local.formats, remote.formats);
+  }
+  if (base.sharedStyle || local.sharedStyle || remote.sharedStyle) {
+    note.sharedStyle = choose(base.sharedStyle, local.sharedStyle, remote.sharedStyle);
+    if (!note.sharedStyle) delete note.sharedStyle;
+  }
   if (local.kind === 'checklist' && remote.kind === 'checklist' && base.kind === 'checklist') {
     const before = new Map(base.items.map((item) => [item.id, item]));
     const ours = new Map(local.items.map((item) => [item.id, item]));
@@ -75,6 +83,8 @@ export function mergeNotes(base: SyncNote | null, local: SyncNote, remote: SyncN
   } else {
     note.items = choose(base.items, local.items, remote.items);
   }
+  if (note.sharedStyle) note.sharedStyle = { ...note.sharedStyle,
+    indentation: note.sharedStyle.indentation.filter((id) => note.items.some((item) => item.id === id)) };
   if (equal({ ...note, updatedAt: '' }, { ...remote, updatedAt: '' })) note.updatedAt = remote.updatedAt;
   return { note, conflict: conflicted && !local.deletedAt ? local : null };
 }

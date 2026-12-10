@@ -6,6 +6,7 @@ import { useAppTheme } from '../theme';
 import { useCloud } from '../cloud/provider';
 import { useReducedMotion } from './use-reduced-motion';
 import type { Label } from '../models/note';
+import { useLanguage } from '../theme/language';
 
 export type NoteSection = 'notes' | 'archive' | 'trash' | `label:${string}`;
 
@@ -21,6 +22,7 @@ interface Props {
 
 export function NavigationDrawer({ visible, overlay = false, section, labels, onAddLabel, onClose, onSelect }: Props) {
   const theme = useAppTheme();
+  const { t } = useLanguage();
   const cloud = useCloud();
   const navigation = useNavigation();
   const { width } = useWindowDimensions();
@@ -62,7 +64,7 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, on
         transform: [{ translateX: Animated.subtract(animatedWidth, drawerWidth) }],
       }]}>
         <Appbar.Header statusBarHeight={0} style={{ backgroundColor: theme.colors.surface }}>
-          <Appbar.Action icon="close" accessibilityLabel="Close navigation menu" onPress={onClose} />
+          <Appbar.Action icon="close" accessibilityLabel={t('closeMenu')} onPress={onClose} />
           <View style={[styles.brand, { gap: theme.spacing[2] }]}>
             <Image source={require('../../assets/pomelo-logo.jpg')} accessibilityLabel="Pomelo logo"
               style={{ width: 36, height: 36, borderRadius: theme.radii.medium }} />
@@ -80,21 +82,21 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, on
         </View>}
         <Divider />
         <ScrollView contentContainerStyle={{ paddingVertical: theme.spacing[4] }}>
-          <Drawer.Item label="Notes" icon="note-outline" active={section === 'notes'}
-            accessibilityLabel="Notes" accessibilityState={{ selected: section === 'notes' }}
+           <Drawer.Item label={t('notes')} icon="note-outline" active={section === 'notes'}
+             accessibilityLabel={t('notes')} accessibilityState={{ selected: section === 'notes' }}
             onPress={() => onSelect('notes')} />
-           <Drawer.Item label="Archive" icon="archive-outline" active={section === 'archive'}
-            accessibilityLabel="Archive" accessibilityState={{ selected: section === 'archive' }}
+            <Drawer.Item label={t('archive')} icon="archive-outline" active={section === 'archive'}
+             accessibilityLabel={t('archive')} accessibilityState={{ selected: section === 'archive' }}
              onPress={() => onSelect('archive')} />
-           <Drawer.Item label="Trash" icon="trash-can-outline" active={section === 'trash'} onPress={() => onSelect('trash')} />
+            <Drawer.Item label={t('trash')} icon="trash-can-outline" active={section === 'trash'} onPress={() => onSelect('trash')} />
            <Divider style={{ margin: theme.spacing[4] }} />
-           <Text variant="labelLarge" style={{ marginHorizontal: theme.spacing[4] }}>Labels</Text>
-           <Drawer.Item label="Add label" icon="plus" onPress={onAddLabel} />
+            <Text variant="labelLarge" style={{ marginHorizontal: theme.spacing[4] }}>{t('labels')}</Text>
+            <Drawer.Item label={t('addLabel')} icon="plus" onPress={onAddLabel} />
            {labels.map((label) => <Drawer.Item key={label.id} label={label.name}
              icon={({ size }) => <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: label.color }} />}
              active={section === `label:${label.id}`} onPress={() => onSelect(`label:${label.id}`)} />)}
           <Divider style={{ margin: theme.spacing[4] }} />
-          <Drawer.Item label="Settings" icon="cog-outline" accessibilityLabel="Settings"
+           <Drawer.Item label={t('settings')} icon="cog-outline" accessibilityLabel={t('settings')}
             onPress={() => onSelect('settings')} />
         </ScrollView>
       </Animated.View>}

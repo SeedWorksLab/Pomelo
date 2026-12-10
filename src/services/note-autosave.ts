@@ -15,6 +15,16 @@ export class NoteAutosave {
 
   get uuid() { return this.base?.uuid; }
   get busy() { return !!this.pending || !!this.running; }
+  replaceBase(note: Note) {
+    if (this.busy) return false;
+    this.base = note;
+    return true;
+  }
+  discardPending() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.pending = null;
+  }
 
   edit(draft: NoteInput) {
     this.pending = draft;

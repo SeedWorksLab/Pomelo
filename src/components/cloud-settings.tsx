@@ -6,9 +6,13 @@ import { cloudConfigured } from '../cloud/transport';
 import { useAppTheme } from '../theme';
 import { parseCustomCloud, SEED_CLOUD_ORIGIN, type CustomCloud } from '../cloud/network-policy';
 import { getBoundOrigin } from '../database/cloud-sync';
+import { beginSeedLogin, hostedWeb } from '../cloud/seed-login';
+import { oauthClientId } from '../cloud/oauth-policy';
+import { useLanguage } from '../theme/language';
 
 export function CloudSettings() {
   const theme = useAppTheme();
+  const { t } = useLanguage();
   const cloud = useCloud();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -53,6 +57,11 @@ export function CloudSettings() {
       <Button onPress={() => void cloud.client.signOut()}>Sign out and stop sync</Button>
       <Text>Sign-out keeps your notes on this device. This notebook stays linked to its original server and account.</Text>
     </> : <>
+      {provider === 'seed' && oauthClientId() && <Button mode="contained" disabled={!consent || cloud.busy || loading}
+        onPress={async () => {
+          try { const fields = await beginSeedLogin(); if (fields) await cloud.client.signInWithSeed(fields); }
+          catch { setError('Could not complete Seed sign-in. Please try again.'); }
+        }}>{t('signIn')}</Button>}
       <SegmentedButtons value={provider} onValueChange={(value) => {
         setProvider(value); setEmail(''); setPassword(''); setConsent(false); setError('');
       }} buttons={[
@@ -82,7 +91,7 @@ export function CloudSettings() {
       {cloud.busy && <Button onPress={() => void cloud.client.signOut()}>Cancel sign-in</Button>}
       {!cloud.busy && cloud.error && <Button onPress={() => void cloud.client.signOut()}>Clear saved sign-in</Button>}
     </>}
-    {Platform.OS === 'web' && <Text>Browser sessions are memory-only. Sign in again after reloading.</Text>}
+    {Platform.OS === 'web' && !hostedWeb() && <Text>Browser sessions are memory-only. Sign in again after reloading.</Text>}
     <Text accessibilityLiveRegion="polite" style={{ color: cloud.error || error ? theme.colors.error : theme.colors.onSurface }}>
       {error || cloud.error || cloud.message}
     </Text>

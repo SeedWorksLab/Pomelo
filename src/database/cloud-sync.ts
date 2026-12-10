@@ -4,11 +4,13 @@ import { serializeWrite } from './write-queue';
 import { mergeNotes, type PendingNote, type RemoteNote, type SyncNote } from '../cloud/sync-model';
 import { parseSyncNote } from '../cloud/validation';
 import { SEED_CLOUD_ORIGIN } from '../cloud/network-policy';
+import { buildSharedStyle } from '../cloud/shared-style';
 
 interface StoredNoteRow {
   uuid: string; title: string; body: string; pinned: number; archived: number;
   created_at: string; updated_at: string; deleted_at: string | null;
   kind: SyncNote['kind']; items_json: string; background: string; position: number;
+  shared_style_sync: number; format_json: string;
 }
 interface SyncRow extends StoredNoteRow {
   version: number; synced_version: number; remote_revision: number; base_json: string | null;
@@ -18,10 +20,14 @@ const select = `SELECT ${columns} FROM notes n JOIN note_sync s ON s.uuid = n.uu
 const portableBackground = (value: string) =>
   ['default', 'peach', 'mint', 'lavender', 'lemon', 'pomelo', 'citrus'].includes(value) ? value : 'default';
 function snapshot(row: StoredNoteRow): SyncNote {
+  const items = JSON.parse(row.items_json) as SyncNote['items'];
   return parseSyncNote({
     uuid: row.uuid, title: row.title, body: row.body, pinned: row.pinned === 1, archived: row.archived === 1,
     createdAt: row.created_at, updatedAt: row.updated_at, deletedAt: row.deleted_at,
-    kind: row.kind, items: JSON.parse(row.items_json), background: portableBackground(row.background), position: row.position,
+    kind: row.kind, items, background: portableBackground(row.background), position: row.position,
+    ...(row.shared_style_sync === 1 && !row.deleted_at ? { sharedStyle: buildSharedStyle({
+      items, background: row.background, formats: JSON.parse(row.format_json),
+    }) } : {}),
   });
 }
 
@@ -77,19 +83,28 @@ export async function getPendingNotes(): Promise<PendingNote[]> {
     return pending;
   });
 }
+export function hasPendingNotes() {
+  return serializeWrite(async () => !!await (await getDatabase()).getFirstAsync(
+    'SELECT 1 FROM note_sync INDEXED BY note_sync_pending WHERE version > synced_version LIMIT 1',
+  ));
+}
 
 async function writeNote(db: SQLiteDatabase, note: SyncNote, background = note.background, localItems?: string): Promise<void> {
   const indentation = new Map((JSON.parse(localItems ?? '[]') as SyncNote['items']).map((item) => [item.id, item.indented]));
-  const items = note.items.map((item) => indentation.has(item.id)
+  const shared = note.sharedStyle && new Set(note.sharedStyle.indentation);
+  const items = note.items.map((item) => shared ? { ...item, indented: shared.has(item.id) } : indentation.has(item.id)
     ? { ...item, indented: indentation.get(item.id) } : item);
   await db.runAsync(
-    `INSERT INTO notes(uuid, title, body, pinned, archived, created_at, updated_at, deleted_at, kind, items_json, background, position)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO notes(uuid, title, body, pinned, archived, created_at, updated_at, deleted_at, kind, items_json, background, position, format_json, shared_style_sync)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(uuid) DO UPDATE SET title=excluded.title, body=excluded.body, pinned=excluded.pinned,
       archived=excluded.archived, updated_at=excluded.updated_at, deleted_at=excluded.deleted_at,
-      kind=excluded.kind, items_json=excluded.items_json, background=excluded.background, position=excluded.position`,
+      kind=excluded.kind, items_json=excluded.items_json, background=excluded.background, position=excluded.position,
+      format_json=CASE WHEN excluded.shared_style_sync=1 THEN excluded.format_json ELSE notes.format_json END,
+      shared_style_sync=MAX(notes.shared_style_sync, excluded.shared_style_sync)`,
     note.uuid, note.title, note.body, Number(note.pinned), Number(note.archived), note.createdAt,
      note.updatedAt, note.deletedAt, note.kind, JSON.stringify(items), background, note.position,
+     JSON.stringify(note.sharedStyle?.formats ?? {}), Number(!!note.sharedStyle),
   );
 }
 
@@ -116,8 +131,9 @@ async function applyRemote(db: SQLiteDatabase, remote: RemoteNote, sent?: Pendin
   }
   // Never propagate local filesystem/blob paths, and never erase the local image
   // merely because its portable representation is "default".
-  const background = row && portableBackground(row.background) !== row.background && result.note.background === 'default'
-    ? row.background : result.note.background;
+  const background = row && /^(file:|blob:|local-image:)/.test(row.background) && result.note.background === 'default' && !result.note.sharedStyle?.color
+    ? row.background : result.note.sharedStyle?.color ?? (row && !result.note.sharedStyle
+      && portableBackground(row.background) !== row.background && result.note.background === 'default' ? row.background : result.note.background);
   const changed = !local || JSON.stringify(local) !== JSON.stringify(result.note) || !!result.conflict;
    if (!local || JSON.stringify(local) !== JSON.stringify(result.note)) await writeNote(db, result.note, background, row?.items_json);
   const clean = JSON.stringify(result.note) === JSON.stringify(remote.note);

@@ -17,11 +17,10 @@ requirement. Future playful features must not compromise speed or privacy.
 - Persistent theme/preview preferences, pastel backgrounds and local images.
 - Supplied Pomelo logo/icon and README banner.
 
-The next-release client adds optional Seed account sign-in, foreground incremental
-sync and sidebar profiles; it requires a separately deployed Pomelo backend.
-See `docs/seed-cloud.md`. No sharing, cross-app import/export, note attachments,
-labels, reminders or encryption layer is shipped in this release.
-Do not display nonfunctional controls advertising these capabilities.
+Optional foreground sync requires a compatible Pomelo backend. The 0.3.0
+client adds Seed browser sign-in, shared notes, and an account-only hosted web
+edition. See `docs/0.3.0-rollout.md` for the backend and hosting prerequisites.
+Cross-app import/export, reminders, note attachments and encryption are not implemented.
 
 ## Design principles
 

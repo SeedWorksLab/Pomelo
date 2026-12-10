@@ -1,5 +1,6 @@
 import type { SyncNote, RemoteNote } from './sync-model';
 import { noteBody } from '../services/note-service';
+import { parseSharedStyle } from './shared-style';
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const timestamp = (value: unknown): value is string =>
@@ -34,6 +35,7 @@ export function parseSyncNote(value: unknown): SyncNote {
     createdAt: value.createdAt, updatedAt: value.updatedAt, deletedAt: value.deletedAt,
     kind: value.kind as SyncNote['kind'], background: value.background as string, position: value.position, items,
   };
+  if (value.sharedStyle !== undefined) note.sharedStyle = parseSharedStyle(value.sharedStyle);
   if (note.kind === 'checklist' && (note.body !== noteBody(note) || note.body.length > 100_000)) {
     throw new Error('Invalid cloud checklist body.');
   }

@@ -28,3 +28,5 @@ export const pastelColors = {
   default: '#FFF8EF', peach: '#FFE1CF', mint: '#DCEEDC',
   lavender: '#EAE0F5', lemon: '#FFF0BD',
 } as const;
+
+export const syncBlue = { light: '#175FA9', dark: '#91C8FF' };

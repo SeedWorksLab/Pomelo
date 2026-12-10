@@ -3,7 +3,7 @@ import { useRecyclingState } from '@shopify/flash-list';
 import { Animated, Image, Platform, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Card, IconButton, Menu, Text } from 'react-native-paper';
-import type { NotePreview } from '../models/note';
+import type { Label, NotePreview } from '../models/note';
 import { useAppTheme } from '../theme';
 import { backgroundColor, backgroundImage, defaultImageOpacity, localImageOptions } from '../theme/backgrounds';
 import { usePreferences } from '../theme/preferences';
@@ -12,9 +12,11 @@ import { textFormatStyle } from '../services/text-format';
 import { prefersLightInk } from '../services/color-picker';
 import { lightColors } from '../theme/tokens/colors';
 import { paragraphFormat } from '../services/note-paragraphs';
+import { NoteLabelBadge } from './note-label-badge';
 
 interface Props {
   note: NotePreview;
+  label?: Label;
   width: number;
   onOpen: (uuid: string) => void;
   onFlag: (uuid: string, flag: 'pinned' | 'archived', value: boolean) => void;
@@ -49,7 +51,7 @@ function InsertionMarker({ edge, reducedMotion }: { edge: 'top' | 'bottom'; redu
   </Animated.View>;
 }
 
-export const NoteCard = memo(function NoteCard({ note, width, onOpen, onFlag, onMove, onDrop, onHover,
+export const NoteCard = memo(function NoteCard({ note, label, width, onOpen, onFlag, onMove, onDrop, onHover,
   onCancel, onRegister, insertAt, reducedMotion, canMove, onTrash }: Props) {
   const theme = useAppTheme();
   const [menu, setMenu] = useRecyclingState(false, [note.uuid]);
@@ -110,8 +112,9 @@ export const NoteCard = memo(function NoteCard({ note, width, onOpen, onFlag, on
        </Text>
       {(note.preview.length >= 120 || note.preview.split('\n').length > preferences.cutoff) &&
         <LinearGradient pointerEvents="none" colors={[`${color}00`, color]} style={styles.fade} />}
-    </View>}
-  </View>;
+     </View>}
+    {label && <NoteLabelBadge label={label} />}
+   </View>;
   return <Animated.View {...(Platform.OS === 'web' ? {} : {
     onTouchStart: (event: GestureResponderEvent) => {
       if (event.nativeEvent.touches.length > 1) { finish(event, true); return; }

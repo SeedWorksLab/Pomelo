@@ -2,9 +2,12 @@ import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { parseCustomCloud, type CustomCloud } from './network-policy';
 import { isRecord } from './validation';
+import { HOSTED_ORIGIN } from './oauth-policy';
 
 const key = 'pomelo.seed-cloud.refresh';
 const customKey = 'pomelo.custom-cloud.session';
+const oauthKey = 'pomelo.seed-oauth.refresh';
+const oauthCacheKey = 'pomelo.seed-oauth.tab';
 const options: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
@@ -32,4 +35,42 @@ export async function storeCustomSession(config: CustomCloud, refreshToken: stri
 }
 export async function removeCustomSession(): Promise<void> {
   if (Platform.OS !== 'web') await SecureStore.deleteItemAsync(customKey, options);
+}
+function hostedStorage() {
+  return Platform.OS === 'web' && typeof window !== 'undefined' && window.location.origin === HOSTED_ORIGIN
+    ? window.sessionStorage : null;
+}
+export async function readOAuthRefresh(clientId: string): Promise<string | null> {
+  const raw = Platform.OS === 'web' ? hostedStorage()?.getItem(oauthKey) : await SecureStore.getItemAsync(oauthKey, options);
+  if (!raw?.startsWith(`${clientId}:`)) return null;
+  const token = raw.slice(clientId.length + 1);
+  return token && token.length <= 1800 && !/[\r\n]/.test(token) ? token : null;
+}
+export async function writeOAuthRefresh(clientId: string, token: string): Promise<void> {
+  const value = `${clientId}:${token}`;
+  if (Platform.OS === 'web') hostedStorage()?.setItem(oauthKey, value);
+  else await SecureStore.setItemAsync(oauthKey, value, options);
+}
+export async function removeOAuthRefresh(): Promise<void> {
+  if (Platform.OS === 'web') {
+    const storage = hostedStorage();
+    storage?.removeItem(oauthKey);
+    storage?.removeItem(oauthCacheKey);
+  }
+  else await SecureStore.deleteItemAsync(oauthKey, options);
+}
+export function cacheOAuthAccess(clientId: string, value: { accessToken: string; owner: string; expiresAt: number }) {
+  const { accessToken, owner, expiresAt } = value;
+  try { hostedStorage()?.setItem(oauthCacheKey, JSON.stringify({ clientId, accessToken, owner, expiresAt })); }
+  catch { /* Cached startup is optional; the verified session is still usable. */ }
+}
+export function readOAuthAccess(clientId: string, owner: string) {
+  const raw = hostedStorage()?.getItem(oauthCacheKey);
+  if (!raw) return null;
+  const data: unknown = JSON.parse(raw);
+  if (!isRecord(data) || data.clientId !== clientId || data.owner !== owner
+    || typeof data.accessToken !== 'string' || typeof data.expiresAt !== 'number'
+    || !Number.isFinite(data.expiresAt) || data.expiresAt <= Date.now() + 60_000
+    || data.expiresAt > Date.now() + 86_400_000 || data.accessToken.length > 16_000 || /[\r\n]/.test(data.accessToken)) return null;
+  return { accessToken: data.accessToken, expiresAt: data.expiresAt, owner };
 }

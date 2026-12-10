@@ -1,10 +1,12 @@
-import { applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, setCloudEnabled } from '../database/cloud-sync';
+import { applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, hasPendingNotes, setCloudEnabled } from '../database/cloud-sync';
 import { notifyNotesChanged } from '../services/note-events';
 import { CloudHttpError, CloudResponseLimitError, cloudRequest } from './transport';
 import { isRecord, parseRemoteNote, UUID } from './validation';
 import { readCustomSession, readRefreshToken, removeCustomSession, removeRefreshToken, storeCustomSession, storeRefreshToken } from './session-storage';
 import type { PendingNote, RemoteNote } from './sync-model';
 import { parseCustomCloud, SEED_CLOUD_ORIGIN, type CustomCloud } from './network-policy';
+import { oauthClientId, verifyOAuthClaims } from './oauth-policy';
+import * as sessionStorage from './session-storage';
 
 interface Session { accessToken: string; refreshToken: string; owner: string; expiresAt: number }
 export interface CloudStatus {
@@ -12,6 +14,7 @@ export interface CloudStatus {
   message: string; error: string; lastSyncedAt: string | null;
   continuing: boolean;
   server: string | null;
+  owner?: string;
 }
 const initial: CloudStatus = {
   signedIn: false, busy: false, username: '', picture: null,
@@ -49,6 +52,7 @@ export class SeedCloudClient {
   private signingOut = false;
   private pushLimit = 16;
   private custom?: CustomCloud;
+  private oauth?: string;
   readonly getSnapshot = () => this.status;
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -60,16 +64,20 @@ export class SeedCloudClient {
   }
   private active(generation: number) { return this.consent && this.generation === generation; }
   private request(path: string, body: unknown, token: string | null = this.session?.accessToken ?? null) {
-    return cloudRequest(path, body, token, this.controller.signal, this.consent, this.custom);
+    return cloudRequest(path, body, token, this.controller.signal, this.consent, this.custom, !!this.oauth);
   }
   private saveCredential(token: string) {
+    if (this.oauth) return sessionStorage.writeOAuthRefresh(this.oauth, token);
     return this.custom ? storeCustomSession(this.custom, token) : storeRefreshToken(token);
   }
   private clearCredential() {
+    if (this.oauth) return sessionStorage.removeOAuthRefresh();
     return this.custom ? removeCustomSession() : removeRefreshToken();
   }
   async restore(): Promise<void> {
-    if (this.restorationDisabled || this.authenticating || this.signingOut || this.session || !(await getCloudState()).enabled) return;
+    if (this.restorationDisabled || this.authenticating || this.signingOut || this.session) return;
+    const savedState = await getCloudState();
+    if (!savedState.enabled) return;
     const origin = await getBoundOrigin();
     if (!origin) return;
     if (origin && origin !== SEED_CLOUD_ORIGIN) {
@@ -77,6 +85,27 @@ export class SeedCloudClient {
       if (!saved || saved.origin !== origin || this.restorationDisabled || this.authenticating || this.signingOut || this.session) return;
       const { refreshToken, ...custom } = saved;
       await this.authenticate({ refresh_token: refreshToken }, 'refresh_token', custom);
+      return;
+    }
+    const clientId = oauthClientId();
+    const oauthToken = clientId ? await sessionStorage.readOAuthRefresh(clientId) : null;
+    if (clientId && oauthToken && !this.restorationDisabled && !this.authenticating && !this.session) {
+      try {
+        const cached = savedState.owner ? sessionStorage.readOAuthAccess(clientId, savedState.owner) : null;
+        if (cached) {
+          verifyOAuthClaims(cached.accessToken, clientId, cached.owner);
+          this.oauth = clientId;
+          this.custom = undefined;
+          this.consent = true;
+          this.controller = new AbortController();
+          ++this.generation;
+          this.session = { ...cached, refreshToken: oauthToken };
+          this.update({ signedIn: true, owner: cached.owner, username: 'Seed account', server: SEED_CLOUD_ORIGIN, message: 'Checking for changes…' });
+          void this.sync();
+          return;
+        }
+      } catch { /* Fall back to an authenticated refresh instead of trusting a malformed cache. */ }
+      await this.authenticate({ grant_type: 'refresh_token', refresh_token: oauthToken }, 'refresh_token', undefined, clientId);
       return;
     }
     const token = await readRefreshToken();
@@ -90,10 +119,28 @@ export class SeedCloudClient {
     this.restorationDisabled = false;
     await this.authenticate({ email: email.trim(), password }, 'password', custom);
   }
-  private async authenticate(body: unknown, grant: string, custom?: CustomCloud) {
+  async signInWithSeed(fields: Record<string, string>) {
+    const clientId = oauthClientId();
+    if (!clientId) throw new Error('Seed sign-in is not configured in this build.');
+    this.restorationDisabled = false;
+    await this.authenticate(fields, 'authorization_code', undefined, clientId);
+  }
+  private async exchangeOAuth(fields: Record<string, string>, clientId: string, generation: number): Promise<Session> {
+    const tokens = await this.request('/auth/v1/oauth/token', new URLSearchParams({ ...fields, client_id: clientId }), null);
+    if (!isRecord(tokens) || typeof tokens.access_token !== 'string' || !tokens.access_token
+      || tokens.access_token.length > 16_000 || /[\r\n]/.test(tokens.access_token)
+      || typeof tokens.token_type !== 'string' || tokens.token_type.toLowerCase() !== 'bearer') throw new Error('Invalid Seed token.');
+    if (!this.active(generation)) throw new Error('Cloud access stopped.');
+    const user = await this.request('/auth/v1/user', null, tokens.access_token);
+    const result = parseSession({ ...tokens, user, refresh_token: tokens.refresh_token ?? fields.refresh_token });
+    verifyOAuthClaims(result.accessToken, clientId, result.owner);
+    return result;
+  }
+  private async authenticate(body: unknown, grant: string, custom?: CustomCloud, oauth?: string) {
     if (this.authenticating || this.signingOut || this.session) return;
     this.authenticating = true;
     this.custom = custom;
+    this.oauth = oauth;
     this.consent = true;
     this.controller = new AbortController();
     const generation = ++this.generation;
@@ -103,7 +150,8 @@ export class SeedCloudClient {
       const bound = await getBoundOrigin();
       if (!this.active(generation)) return;
       if (bound && bound !== origin) throw new Error('This notebook is already linked to a different server. Sign in on the original server.');
-      const next = parseSession(await this.request(`/auth/v1/token?grant_type=${grant}`, body, null));
+      const next = oauth ? await this.exchangeOAuth(body as Record<string, string>, oauth, generation)
+        : parseSession(await this.request(`/auth/v1/token?grant_type=${grant}`, body, null));
       if (!this.active(generation)) return;
       if (custom) await bindCloudOwner(next.owner, origin);
       else await bindCloudOwner(next.owner);
@@ -113,7 +161,8 @@ export class SeedCloudClient {
       await setCloudEnabled(true);
       if (!this.active(generation)) { await setCloudEnabled(false); await this.clearCredential(); return; }
       this.session = next;
-      this.update({ signedIn: true, username: custom ? new URL(origin).host : 'Seed account', message: 'Signed in. Syncing local notes…' });
+      if (oauth) sessionStorage.cacheOAuthAccess(oauth, next);
+      this.update({ signedIn: true, owner: next.owner, username: custom ? new URL(origin).host : 'Seed account', message: 'Signed in. Syncing local notes…' });
       // Profile latency is independent of notebook size; never block note sync.
       if (!custom) void this.loadProfile().catch(() => undefined);
     } catch (error) {
@@ -135,12 +184,14 @@ export class SeedCloudClient {
     if (!session) throw new Error('Sign in to Seed Cloud again.');
     const generation = this.generation;
     this.refreshRunning = (async () => {
-      const next = parseSession(await this.request('/auth/v1/token?grant_type=refresh_token', { refresh_token: session.refreshToken }, null));
+      const next = this.oauth ? await this.exchangeOAuth({ grant_type: 'refresh_token', refresh_token: session.refreshToken }, this.oauth, generation)
+        : parseSession(await this.request('/auth/v1/token?grant_type=refresh_token', { refresh_token: session.refreshToken }, null));
       if (!this.active(generation)) throw new Error('Cloud access stopped.');
       if (next.owner !== session.owner) throw new Error('Seed account changed unexpectedly.');
       await this.saveCredential(next.refreshToken);
       if (!this.active(generation)) { await this.clearCredential(); throw new Error('Cloud access stopped.'); }
       this.session = next;
+      if (this.oauth) sessionStorage.cacheOAuthAccess(this.oauth, next);
     })().finally(() => { this.refreshRunning = null; });
     return this.refreshRunning;
   }
@@ -157,6 +208,14 @@ export class SeedCloudClient {
       if (!this.active(generation)) throw new Error('Sync stopped.');
       return this.request(path, body);
     }
+  }
+  get canShare() { return this.status.signedIn && !this.custom && process.env.EXPO_PUBLIC_POMELO_COLLABORATION === 'true'; }
+  async collaborate(action: string, data: Record<string, unknown> = {}) {
+    if (!this.canShare) throw new Error('Collaboration requires an enabled Seed account.');
+    const generation = this.generation;
+    const result = await this.authorized('/rest/v1/rpc/pomelo_collaborate', { p_action: action, p_data: data });
+    if (!this.active(generation)) throw new Error('Cloud access stopped.');
+    return result;
   }
   private loadProfile(): Promise<void> {
     if (this.profileRunning) return this.profileRunning;
@@ -244,7 +303,7 @@ export class SeedCloudClient {
         if (page.more && (!records.length || Number(page.cursor) <= state.cursor)) throw new Error('Invalid sync cursor.');
         if (!allowed()) return;
         if (await applyRemotePage(owner, records, Number(page.cursor), [], allowed)) notifyNotesChanged('cloud');
-        if (!page.more && !this.again && !(await getPendingNotes()).length) {
+           if (!page.more && !this.again && !(await hasPendingNotes())) {
            if (!this.custom && Date.now() - this.profileAt > 300_000) await this.loadProfile();
           if (this.again) continue;
           this.pushLimit = 16;
@@ -279,7 +338,7 @@ export class SeedCloudClient {
     this.controller.abort();
     this.session = null;
     this.profileAt = 0;
-    this.update({ ...initial, busy: true, message: 'Signing out. Local notes and unsynced edits are retained.' });
+    this.update({ ...initial, owner: undefined, busy: true, message: 'Signing out. Local notes and unsynced edits are retained.' });
     try {
       await setCloudEnabled(false);
       // Finish an aborted refresh before erasing its credential and permitting a
@@ -287,6 +346,7 @@ export class SeedCloudClient {
       await this.refreshRunning?.catch(() => undefined);
       await removeRefreshToken();
       await removeCustomSession();
+      await sessionStorage.removeOAuthRefresh?.();
     }
     catch {
       this.signingOut = false;

@@ -5,6 +5,7 @@ import { getDatabase } from './database';
 import { serializeWrite } from './write-queue';
 import { notifyNotesChanged } from '../services/note-events';
 import { mergeNotes } from '../cloud/sync-model';
+import { buildSharedStyle } from '../cloud/shared-style';
 
 async function localWrite<T>(work: (db: SQLiteDatabase) => Promise<T>): Promise<T> {
   const value = await serializeWrite(async () => work(await getDatabase()));
@@ -103,6 +104,8 @@ export async function updateNote(uuid: string, input: NoteInput, db?: SQLiteData
   const problem = validateNote(input, true);
   if (problem) throw new Error(problem);
   const database = db ?? (await getDatabase());
+  const sharing = await database.getFirstAsync<{ shared_style_sync: number }>('SELECT shared_style_sync FROM notes WHERE uuid = ?', uuid);
+  if (sharing?.shared_style_sync) buildSharedStyle(input);
   const result = await database.runAsync(
     `UPDATE notes SET title = ?, body = ?, updated_at = ?, kind = ?, items_json = ?, background = ?, label_id = ?, format_json = ?
       WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL`,
@@ -110,6 +113,15 @@ export async function updateNote(uuid: string, input: NoteInput, db?: SQLiteData
     JSON.stringify(input.items ?? []), input.background ?? 'default', input.labelId ?? null, JSON.stringify(input.formats ?? {}), uuid,
   );
   if (result.changes !== 1) throw new Error('The note no longer exists.');
+}
+
+export async function publishSharedStyle(uuid: string): Promise<void> {
+  return localWrite(async (db) => {
+    const note = await getNote(uuid, db);
+    if (!note) throw new Error('Save the note before sharing.');
+    buildSharedStyle(note);
+    await db.runAsync('UPDATE notes SET shared_style_sync = 1 WHERE uuid = ? AND shared_style_sync = 0', uuid);
+  });
 }
 
 /** Save one revision and return the snapshot the editor can use for its next three-way merge. */
@@ -127,7 +139,7 @@ export async function saveNoteDraft(input: NoteInput, base: Note | null): Promis
         const current = await getNote(id, db);
         const merged = current && mergeNotes({ ...base, position: 0 },
           { ...base, ...input, body: noteBody(input), position: 0 }, { ...current, position: 0 });
-         if (merged) await updateNote(id, { ...merged.note, labelId: input.labelId, formats: input.formats }, db);
+          if (merged) await updateNote(id, { ...merged.note, labelId: input.labelId }, db);
         if (!merged || merged.conflict) {
           id = await createNote({ ...input, title: `${input.title.slice(0, 174)} (conflict copy)` }, db);
         }
@@ -139,7 +151,7 @@ export async function saveNoteDraft(input: NoteInput, base: Note | null): Promis
     // Keep the *editor's* field values as the baseline. Unseen remote changes
     // must not be interpreted as local edits on the next autosave.
     return { ...saved, title: input.title, body: noteBody(input), kind: input.kind ?? 'text',
-      background: input.background ?? 'default', items: input.items ?? [] };
+      background: input.background ?? 'default', items: input.items ?? [], formats: input.formats ?? {} };
   });
 }
 

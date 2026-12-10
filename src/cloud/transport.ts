@@ -11,28 +11,30 @@ export const cloudConfigured = () => /^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(
 
 /** This is the only sync HTTP transport. Credentials never enter URLs or error text. */
 export async function cloudRequest(
-  path: string, body: unknown, token: string | null, signal: AbortSignal, consent: boolean, custom?: CustomCloud,
+  path: string, body: unknown, token: string | null, signal: AbortSignal, consent: boolean, custom?: CustomCloud, oauth = false,
 ): Promise<unknown> {
   if (!custom && !cloudConfigured()) throw new Error('Seed Cloud is not configured in this build.');
   const url = `${custom?.origin ?? SEED_CLOUD_ORIGIN}${path}`;
-  assertSeedCloudRequest(url, consent, custom);
+  assertSeedCloudRequest(url, consent, custom, oauth);
   if (signal.aborted) throw new Error('Cloud access stopped.');
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(abort, 15_000);
   try {
+    const form = body instanceof URLSearchParams;
+    const user = path === '/auth/v1/user';
     const response = await expoFetch(url, {
-      method: 'POST', redirect: 'error', credentials: 'omit',
+      method: user ? 'GET' : 'POST', redirect: 'error', credentials: 'omit',
       signal: controller.signal,
       headers: {
         apikey: custom?.publishableKey ?? process.env.EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY!,
-        'Content-Type': 'application/json',
+        'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json',
         'Cache-Control': 'no-store',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(path.startsWith('/rest/') ? { 'Content-Profile': 'pomelo', 'Accept-Profile': 'pomelo' } : {}),
       },
-      body: JSON.stringify(body),
+      body: user ? undefined : form ? body.toString() : JSON.stringify(body),
     });
     if (!response.ok) throw new CloudHttpError(response.status);
     if (response.redirected || (response.url && response.url !== url)) throw new Error('Cloud redirect rejected.');

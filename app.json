@@ -52,7 +52,8 @@
       "./plugins/with-private-image-picker",
       "expo-secure-store",
       "./plugins/with-small-apks",
-      "./plugins/with-production-signing"
+      "./plugins/with-production-signing",
+      "expo-web-browser"
     ],
     "updates": {
       "enabled": false

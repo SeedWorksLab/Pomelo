@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, useSyncExternalStore, t
 import { AppState } from 'react-native';
 import { SeedCloudClient } from './client';
 import { onNotesChanged } from '../services/note-events';
+import { hostedWeb } from './seed-login';
 
 const Context = createContext<SeedCloudClient | null>(null);
 export function CloudProvider({ children }: PropsWithChildren) {
@@ -13,7 +14,9 @@ export function CloudProvider({ children }: PropsWithChildren) {
     let active = true;
     const run = async () => {
       if (AppState.currentState !== null && AppState.currentState !== 'active') return;
-      if (!client.getSnapshot().signedIn) await client.restore().catch(() => undefined);
+      if (!client.getSnapshot().signedIn) {
+        if (!hostedWeb()) await client.restore().catch(() => undefined);
+      }
       else await client.sync();
       failures = client.getSnapshot().error ? Math.min(failures + 1, 5) : 0;
     };

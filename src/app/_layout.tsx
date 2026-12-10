@@ -8,21 +8,25 @@ import { useSystemTheme } from '../theme';
 import { PreferencesProvider } from '../theme/preferences';
 import { CloudProvider } from '../cloud/provider';
 import { UpdateProvider } from '../integrations/update-provider';
+import { LanguageProvider, useLanguage } from '../theme/language';
+import { HostedSessionGate, HostedStorageGate } from '../components/hosted-gates';
 
 export const unstable_settings = { anchor: 'index' };
 
 export default function RootLayout() {
-  return <PreferencesProvider><CloudProvider><UpdateProvider><AppLayout /></UpdateProvider></CloudProvider></PreferencesProvider>;
+  return <HostedStorageGate><LanguageProvider><PreferencesProvider><CloudProvider><UpdateProvider><AppLayout />
+  </UpdateProvider></CloudProvider></PreferencesProvider></LanguageProvider></HostedStorageGate>;
 }
 
 function AppLayout() {
   const theme = useSystemTheme();
+  const { t } = useLanguage();
   useEffect(() => { void SplashScreen.hideAsync(); }, []);
 
   return (
     <PaperProvider theme={theme}>
       <StatusBar style={theme.dark ? 'light' : 'dark'} />
-      <Stack screenOptions={{
+      <HostedSessionGate><Stack screenOptions={{
         contentStyle: { backgroundColor: theme.colors.background },
         headerStyle: { backgroundColor: theme.colors.surface },
         headerTintColor: theme.colors.onSurface,
@@ -33,8 +37,8 @@ function AppLayout() {
           presentation: Platform.OS === 'web' ? 'transparentModal' : 'fullScreenModal',
           contentStyle: { backgroundColor: Platform.OS === 'web' ? 'transparent' : theme.colors.surface },
         }} />
-        <Stack.Screen name="settings" options={{ title: 'Settings' }} />
-      </Stack>
+        <Stack.Screen name="settings" options={{ title: t('settings') }} />
+      </Stack></HostedSessionGate>
     </PaperProvider>
   );
 }

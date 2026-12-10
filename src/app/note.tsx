@@ -19,6 +19,12 @@ import { paragraphFormat } from '../services/note-paragraphs';
 import { NoteParagraphEditor } from '../components/note-paragraph-editor';
 import { NoteBackgroundPicker } from '../components/note-background-picker';
 import { NoteColorPicker } from '../components/note-color-picker';
+import { asEditorNote, readSharedNote, SharedEditSession, type SharedNote } from '../cloud/collaboration';
+import { useCloud } from '../cloud/provider';
+import { CollaboratorsDialog } from '../components/collaborators-dialog';
+import { useLanguage } from '../theme/language';
+import { onNotesChanged } from '../services/note-events';
+import { NoteLabelBadge } from '../components/note-label-badge';
 
 function closeEditor() {
   if (router.canGoBack()) router.back();
@@ -26,9 +32,28 @@ function closeEditor() {
 }
 
 export default function NoteScreen() {
-  const { uuid, kind: requestedKind, labelId } = useLocalSearchParams<{ uuid?: string; kind?: string; labelId?: string }>();
+  const { uuid, kind: requestedKind, labelId, shared } = useLocalSearchParams<{ uuid?: string; kind?: string; labelId?: string; shared?: string }>();
+  if (shared) return <SharedEditorLoader key={shared} id={shared} />;
   return <EditorLoader key={uuid ?? requestedKind ?? 'new'} uuid={uuid} labelId={labelId}
     kind={requestedKind === 'checklist' ? 'checklist' : 'text'} />;
+}
+
+function SharedEditorLoader({ id }: { id: string }) {
+  const { client, signedIn } = useCloud();
+  const [record, setRecord] = useState<SharedNote | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!signedIn) return;
+    let active = true;
+    void readSharedNote(client, id).then((value) => { if (active) setRecord(value); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [client, id, signedIn]);
+  if (!signedIn || failed || !record) return <NoteEditorFrame onClose={closeEditor}>
+    <IconButton icon="arrow-left" accessibilityLabel="Back to notes" onPress={closeEditor} />
+    {!signedIn || failed ? <Text>This shared note isn’t available.</Text> : <ActivityIndicator accessibilityLabel="Opening shared note" />}
+  </NoteEditorFrame>;
+  return <NoteEditor note={asEditorNote(record.record.note)} newKind={record.record.note.kind} shared={{ id, initial: record }} />;
 }
 
 function EditorLoader({ uuid, kind, labelId }: { uuid?: string; kind: Note['kind']; labelId?: string }) {
@@ -50,8 +75,13 @@ function EditorLoader({ uuid, kind, labelId }: { uuid?: string; kind: Note['kind
   return <NoteEditor note={note} newKind={kind} initialLabelId={labelId} />;
 }
 
-function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newKind: Note['kind']; initialLabelId?: string }) {
+function NoteEditor({ note, newKind, initialLabelId, shared }: {
+  note: Note | null; newKind: Note['kind']; initialLabelId?: string; shared?: { id: string; initial: SharedNote };
+}) {
   const theme = useAppTheme();
+  const { t } = useLanguage();
+  const cloud = useCloud();
+  const client = cloud.client;
   const navigation = useNavigation();
   const [draft, setDraft] = useState<Required<NoteInput>>(() => ({
     title: note?.title ?? '', body: note?.kind === 'text' ? note.body : '',
@@ -68,6 +98,13 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
   const [opacityInput, setOpacityInput] = useState<string | null>(null);
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [labels, setLabels] = useState<Label[]>([]);
+  const assignedLabelId = draft.labelId;
+  useEffect(() => {
+    if (!assignedLabelId) return;
+    let active = true;
+    void getLabels().then((rows) => { if (active) setLabels(rows); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [assignedLabelId]);
   const [itemMenu, setItemMenu] = useState<string | null>(null);
   const [dragItem, setDragItem] = useState<string | null>(null);
   const [dragOffset] = useState(() => new Animated.ValueXY());
@@ -77,15 +114,62 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
   const [action, setAction] = useState<'items' | 'note' | null>(null);
   const [status, setStatus] = useState<SaveStatus>(note ? 'saved' : 'idle');
   const [error, setError] = useState<string | null>(null);
-  const [disabled, setDisabled] = useState(false);
+  const [savingExit, setDisabled] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [shareRole, setShareRole] = useState(shared?.initial.role);
+  const [shareUnavailable, setShareUnavailable] = useState(false);
+  const [sharedSession] = useState(() => shared ? new SharedEditSession(client, shared.id, shared.initial.record) : null);
+  const disabled = savingExit || !!shared && (shareRole !== 'editor' || shareUnavailable);
   const leaving = useRef(false);
   const allowExit = useRef(false);
-  const [autosave] = useState(() => new NoteAutosave(note, saveNoteDraft, (next, message) => {
+  const [autosave] = useState(() => new NoteAutosave(note, sharedSession ? (input) => sharedSession.save(input) : saveNoteDraft, (next, message) => {
     setStatus(next);
-    setError(message ?? null);
+    setError(shared && next === 'error' ? 'Could not save your shared edit. Another edit or a connection problem may have interrupted it. Your unsaved text is still here.' : message ?? null);
   }));
+  const shareId = shared?.id;
+  useEffect(() => {
+    if (!shareId || !sharedSession) return;
+    let live = true;
+    let polling = false;
+    const timer = setInterval(async () => {
+      if (polling || AppState.currentState === 'background') return;
+      polling = true;
+      try {
+        const next = await readSharedNote(client, shareId);
+        if (!live) return;
+        setShareRole(next.role);
+        setShareUnavailable(false);
+        if (next.record.revision < sharedSession.revision) return;
+        const current = asEditorNote(next.record.note);
+        if (!autosave.replaceBase(current)) return;
+        sharedSession.replace(next.record);
+        const fields = { title: current.title, body: current.kind === 'text' ? current.body : '', kind: current.kind,
+          items: current.items, background: current.background, formats: current.formats ?? {}, labelId: null };
+        latest.current = fields;
+        setDraft(fields);
+      } catch { if (live) setShareUnavailable(true); }
+      finally { polling = false; }
+    }, 5000);
+    return () => { live = false; clearInterval(timer); };
+  }, [client, shareId, sharedSession, autosave]);
+  const ownedId = !shared ? note?.uuid : undefined;
+  useEffect(() => {
+    if (!ownedId) return;
+    let live = true;
+    const off = onNotesChanged((source) => {
+      if (source !== 'cloud' || autosave.busy) return;
+      void getNote(ownedId).then((current) => {
+        if (!live || !current || !autosave.replaceBase(current)) return;
+        const fields = { title: current.title, body: current.kind === 'text' ? current.body : '', kind: current.kind,
+          items: current.items, background: current.background, formats: current.formats ?? {}, labelId: current.labelId ?? null };
+        latest.current = fields;
+        setDraft(fields);
+      }).catch(() => undefined);
+    });
+    return () => { live = false; off(); };
+  }, [ownedId, autosave]);
   const edit = (changes: Partial<Required<NoteInput>>) => {
-    if (leaving.current) return;
+    if (leaving.current || disabled) return;
     latest.current = { ...latest.current, ...changes };
     setDraft(latest.current);
     autosave.edit(latest.current);
@@ -135,6 +219,7 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
     };
   }, [autosave, leave]);
   const pickImage = async () => {
+    if (shared) { setError('Personal pictures aren’t uploaded to shared notes. Choose a built-in picture instead.'); return; }
     try {
       const uri = await importBackground();
       if (uri) setBackground(uri);
@@ -151,6 +236,8 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
     edit({ formats: { ...latest.current.formats, [field]: { ...format, ...change } } });
   };
   const { active, done } = splitChecklist(items);
+  const selectedLabel = labels.find((label) => label.id === assignedLabelId);
+  const labelBadge = selectedLabel ? <NoteLabelBadge label={selectedLabel} /> : undefined;
   const groups = useMemo(() => new Map(items.map((item, index) => [item.id, index])), [items]);
   const dragStart = dragItem === null ? -1 : groups.get(dragItem) ?? -1;
   const dragEnd = dragStart < 0 ? -1 : items[dragStart].indented ? dragStart + 1 : checklistGroupEnd(items, dragStart);
@@ -220,6 +307,13 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
    </Animated.View>;
   };
 
+  if (shared && shareUnavailable) return <NoteEditorFrame onClose={() => {
+    if (!autosave.busy) leave();
+  }}>
+    <Text>Shared access could not be verified. Your view will return if access is restored.</Text>
+    {!autosave.busy && <Button onPress={leave}>{t('back')}</Button>}
+    {autosave.busy && <Button onPress={() => { autosave.discardPending(); leave(); }}>Discard unsaved edit and close</Button>}
+  </NoteEditorFrame>;
   return (
      <NoteEditorFrame color={surface} image={image} opacity={customImage?.opacity ?? defaultImageOpacity} lightIcons={lightIcons} onClose={() => {
        if (action) setAction(null);
@@ -227,8 +321,8 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
        else leave();
      }}>
         <View style={[styles.row, { paddingHorizontal: theme.spacing[2], paddingVertical: theme.spacing[1] }]}>
-          <IconButton icon="arrow-left" iconColor={ink} accessibilityLabel="Back to notes" disabled={disabled} onPress={leave} />
-          <TextInput placeholder="Title" accessibilityLabel="Note title" underlineColorAndroid="transparent"
+          <IconButton icon="arrow-left" iconColor={ink} accessibilityLabel={t('back')} disabled={savingExit} onPress={leave} />
+          <TextInput placeholder={t('title')} accessibilityLabel={t('title')} underlineColorAndroid="transparent"
               onFocus={() => setField('title')}
               placeholderTextColor={hint} style={[theme.fonts.headlineSmall, styles.field, styles.fill, textFormatStyle(draft.formats.title, ink)]}
              value={title} onChangeText={(text) => edit({ title: text })} maxLength={NOTE_LIMITS.title} editable={!disabled} />
@@ -237,7 +331,7 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
           }>
             {kind === 'checklist' && <Menu.Item title="Uncheck all items" onPress={() => { setItems(uncheckAll); setMenu(false); }} />}
             {kind === 'checklist' && <Menu.Item title="Delete checked items" onPress={() => { setAction('items'); setMenu(false); }} />}
-            {autosave.uuid && <Menu.Item title="Move to trash" onPress={() => { setAction('note'); setMenu(false); }} />}
+            {autosave.uuid && !shared && <Menu.Item title="Move to trash" onPress={() => { setAction('note'); setMenu(false); }} />}
           </Menu>}
        </View>
        <View style={styles.fill}>
@@ -248,12 +342,13 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
               <View>{active.map((item) => renderItem(item, active))}</View>
             <Button icon="plus" textColor={ink} style={styles.start} disabled={disabled || items.length >= 500} onPress={() => setItems((previous) => [
               ...previous, { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, text: '', done: false },
-            ])}>Add item</Button>
+             ])}>{t('addItem')}</Button>
             {items.some((item) => item.done) && <Button textColor={ink} style={styles.start} icon={doneOpen ? 'chevron-up' : 'chevron-down'} accessibilityLabel="Toggle done items"
               onPress={() => setDoneOpen(!doneOpen)}>Done ({items.filter((item) => item.done).length})</Button>}
               {doneOpen && <View>{done.map((item) => renderItem(item, done))}</View>}
+              {labelBadge}
           </ScrollView> : <NoteParagraphEditor body={body} formats={draft.formats} ink={ink} hint={hint} disabled={disabled}
-             onFocus={setField} onEdit={(body, formats) => edit({ body, formats })} />}
+             footer={labelBadge} onFocus={setField} onEdit={(body, formats) => edit({ body, formats })} />}
        </View>
        {appearanceOpen && <NoteBackgroundPicker value={background} disabled={disabled} onSelect={setBackground}
          onColor={() => setColorOpen('background')} onImage={() => void pickImage()}
@@ -268,9 +363,12 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
            accessibilityLabel={style} selected={!!format?.[style]} onPress={() => setFormat({ [style]: !format?.[style] })} />)}
           <Button compact onPress={() => setColorOpen('text')}>Text color</Button>
        </ScrollView>}
-      {error && <View style={[styles.row, { paddingHorizontal: theme.spacing[4] }]}>
-        <Text accessibilityLiveRegion="polite" style={[styles.fill, { color: theme.colors.error }]}>{error}</Text>
-        {status === 'error' && <Button onPress={() => void autosave.flush()}>Retry</Button>}
+       {(error || shareUnavailable) && <View style={[styles.row, { paddingHorizontal: theme.spacing[4] }]}>
+         <Text accessibilityLiveRegion="polite" style={[styles.fill, { color: theme.colors.error }]}>
+           {error || 'Shared access could not be verified. Editing is paused.'}
+         </Text>
+         {status === 'error' && <Button onPress={() => void autosave.flush()}>Retry</Button>}
+         {shared && status === 'error' && <Button onPress={() => { autosave.discardPending(); leave(); }}>Discard and close</Button>}
       </View>}
         <View style={[styles.row, { paddingHorizontal: theme.spacing[3], borderTopWidth: StyleSheet.hairlineWidth,
           borderColor: theme.colors.outlineVariant }]}>
@@ -281,15 +379,21 @@ function NoteEditor({ note, newKind, initialLabelId }: { note: Note | null; newK
               setAppearanceOpen(false);
              setFormatOpen(!formatOpen);
            }} />
-         <IconButton icon="label-outline" iconColor={ink} accessibilityLabel="Choose label" disabled={disabled} onPress={async () => {
+          {!shared && <IconButton icon="label-outline" iconColor={ink} accessibilityLabel="Choose label" disabled={disabled} onPress={async () => {
            try { setLabels(await getLabels()); setLabelsOpen(true); }
            catch { setError('Could not load labels. Try again.'); }
-         }} />
+          }} />}
+          {!shared && cloud.client.canShare && <IconButton icon="account-multiple-plus-outline" iconColor={ink}
+            accessibilityLabel={t('collaborators')} disabled={disabled || !autosave.uuid} onPress={async () => {
+              if (await autosave.flush()) setMembersOpen(true);
+            }} />}
          <Text variant="bodySmall" style={[styles.fill, { color: hint }]}>
-          {status === 'pending' ? 'Saving…' : status === 'saved' ? 'Saved locally' : ''}
+           {shared && shareRole === 'viewer' ? 'View only' : status === 'pending' ? 'Saving…' :
+             status === 'saved' ? shared ? 'Saved to shared note' : 'Saved locally' : ''}
         </Text>
       </View>
-       <Portal>
+        <Portal>
+          {membersOpen && autosave.uuid && <CollaboratorsDialog uuid={autosave.uuid} onClose={() => setMembersOpen(false)} />}
          <Dialog visible={labelsOpen} onDismiss={() => setLabelsOpen(false)}>
            <Dialog.Title>Choose a label</Dialog.Title>
            <Dialog.ScrollArea style={{ maxHeight: 300 }}><ScrollView>

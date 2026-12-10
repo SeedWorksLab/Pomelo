@@ -1,0 +1,57 @@
+import { createContext, useContext, useEffect, useState, type PropsWithChildren } from 'react';
+import { readLanguage, writeLanguage } from '../database/language';
+
+export const languages = { en: 'English', de: 'Deutsch', hu: 'Magyar' } as const;
+export type Language = keyof typeof languages;
+const messages = {
+  notes: ['Notes', 'Notizen', 'Jegyzetek'],
+  archive: ['Archive', 'Archiv', 'Archívum'],
+  trash: ['Trash', 'Papierkorb', 'Kuka'],
+  labels: ['Labels', 'Labels', 'Címkék'],
+  addLabel: ['Add label', 'Label hinzufügen', 'Címke hozzáadása'],
+  settings: ['Settings', 'Einstellungen', 'Beállítások'],
+  account: ['Account', 'Konto', 'Fiók'],
+  appearance: ['Appearance', 'Darstellung', 'Megjelenés'],
+  releaseNotes: ['Release notes', 'Versionshinweise', 'Kiadási megjegyzések'],
+  updates: ['Android updates', 'Android-Updates', 'Android-frissítések'],
+  about: ['About', 'Über Pomelo', 'Névjegy'],
+  language: ['Language', 'Sprache', 'Nyelv'],
+  search: ['Search notes', 'Notizen suchen', 'Jegyzetek keresése'],
+  add: ['Add note', 'Notiz hinzufügen', 'Jegyzet hozzáadása'],
+  openMenu: ['Open navigation menu', 'Navigationsmenü öffnen', 'Navigációs menü megnyitása'],
+  closeMenu: ['Close navigation menu', 'Navigationsmenü schließen', 'Navigációs menü bezárása'],
+  text: ['Text note', 'Textnotiz', 'Szöveges jegyzet'],
+  checklist: ['Checklist', 'Checkliste', 'Ellenőrzőlista'],
+  addItem: ['Add item', 'Eintrag hinzufügen', 'Elem hozzáadása'],
+  title: ['Title', 'Titel', 'Cím'],
+  paragraph: ['Take a note…', 'Notiz schreiben…', 'Jegyzet írása…'],
+  back: ['Back to notes', 'Zurück zu den Notizen', 'Vissza a jegyzetekhez'],
+  save: ['Save', 'Speichern', 'Mentés'],
+  cancel: ['Cancel', 'Abbrechen', 'Mégse'],
+  signIn: ['Log in with Seed', 'Mit Seed anmelden', 'Bejelentkezés Seeddel'],
+  signOut: ['Sign out', 'Abmelden', 'Kijelentkezés'],
+  syncNow: ['Sync now', 'Jetzt synchronisieren', 'Szinkronizálás most'],
+  manage: ['Manage Seed account', 'Seed-Konto verwalten', 'Seed-fiók kezelése'],
+  syncing: ['Syncing', 'Synchronisierung läuft', 'Szinkronizálás folyamatban'],
+  synced: ['Up to date', 'Aktuell', 'Naprakész'],
+  syncError: ['Sync failed', 'Synchronisierung fehlgeschlagen', 'Sikertelen szinkronizálás'],
+  shared: ['Shared notes', 'Geteilte Notizen', 'Megosztott jegyzetek'],
+  collaborators: ['Collaborators', 'Mitwirkende', 'Közreműködők'],
+} as const;
+type Key = keyof typeof messages;
+export const translate = (language: Language, key: Key) => messages[key][language === 'de' ? 1 : language === 'hu' ? 2 : 0];
+const LanguageContext = createContext({ language: 'en' as Language, set: async (_: Language) => {}, t: (key: Key) => translate('en', key) });
+
+export function LanguageProvider({ children }: PropsWithChildren) {
+  const [language, setLanguage] = useState<Language>('en');
+  useEffect(() => {
+    let active = true;
+    void readLanguage().then((value) => { if (active) setLanguage(value); }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+  return <LanguageContext.Provider value={{ language, t: (key) => translate(language, key), set: async (value) => {
+    await writeLanguage(value);
+    setLanguage(value);
+  } }}>{children}</LanguageContext.Provider>;
+}
+export const useLanguage = () => useContext(LanguageContext);

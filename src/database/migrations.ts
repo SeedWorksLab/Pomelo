@@ -82,4 +82,9 @@ export const MIGRATIONS = [
     sql: `ALTER TABLE cloud_state ADD COLUMN sync_origin TEXT;
       UPDATE cloud_state SET sync_origin = 'https://qslmlcvskctvyngofipe.supabase.co' WHERE owner IS NOT NULL;`,
   },
+  {
+    id: 6,
+    description: 'Remember explicit opt-in to publish a note’s formatting',
+    sql: 'ALTER TABLE notes ADD COLUMN shared_style_sync INTEGER NOT NULL DEFAULT 0 CHECK(shared_style_sync IN (0, 1));',
+  },
 ] as const;

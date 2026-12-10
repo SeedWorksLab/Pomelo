@@ -21,12 +21,15 @@ export function parseCustomCloud(input: string, key: string): CustomCloud {
 const ALLOWED_PATHS = new Set([
   '/auth/v1/token',
   '/auth/v1/logout',
+  '/auth/v1/oauth/token',
+  '/auth/v1/user',
   '/rest/v1/rpc/pomelo_sync_push',
   '/rest/v1/rpc/pomelo_sync_pull',
   '/rest/v1/rpc/pomelo_profile',
+  '/rest/v1/rpc/pomelo_collaborate',
 ]);
 
-export function assertSeedCloudRequest(url: string, consent: boolean, custom?: CustomCloud): void {
+export function assertSeedCloudRequest(url: string, consent: boolean, custom?: CustomCloud, oauth = false): void {
   if (!consent) throw new Error('Seed Cloud access is disabled.');
   const target = new URL(url);
   const queryAllowed = target.pathname === '/auth/v1/token'
@@ -37,7 +40,8 @@ export function assertSeedCloudRequest(url: string, consent: boolean, custom?: C
     target.origin !== (custom ? parseCustomCloud(custom.origin, custom.publishableKey).origin : SEED_CLOUD_ORIGIN) ||
     target.username || target.password || target.hash || url !== `${target.origin}${target.pathname}${target.search}` ||
     !queryAllowed ||
-    (custom && target.pathname === '/rest/v1/rpc/pomelo_profile') ||
+    (['/auth/v1/user', '/auth/v1/oauth/token'].includes(target.pathname) && !oauth) ||
+    (custom && !['/auth/v1/token', '/auth/v1/logout', '/rest/v1/rpc/pomelo_sync_push', '/rest/v1/rpc/pomelo_sync_pull'].includes(target.pathname)) ||
     !ALLOWED_PATHS.has(target.pathname)
   ) {
     throw new Error('This request is outside the Seed Cloud boundary.');
