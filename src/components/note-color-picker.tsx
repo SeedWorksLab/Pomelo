@@ -4,6 +4,7 @@ import { Button, Dialog, IconButton, Text, TextInput } from 'react-native-paper'
 import { useAppTheme } from '../theme';
 import { rgbAt, wheelPosition } from '../services/color-picker';
 import { isTextColor } from '../services/text-format';
+import { dragTouchStyle } from './drag-touch-style';
 
 export function NoteColorPicker({ title, initial, onApply, onDefault, onClose }: {
   title: string; initial: string; onApply: (hex: string) => void; onDefault?: () => void; onClose: () => void;
@@ -32,7 +33,7 @@ export function NoteColorPicker({ title, initial, onApply, onDefault, onClose }:
         <View accessibilityLabel="Color wheel. You can also enter a hex color below."
           onStartShouldSetResponder={() => true} onResponderGrant={pick} onResponderMove={pick}
           onResponderTerminationRequest={() => false}
-          style={{ width: size, height: size, alignSelf: 'center', touchAction: 'none' }}>
+          style={[{ width: size, height: size, alignSelf: 'center' }, dragTouchStyle]}>
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
             <Image source={require('../../assets/color-wheel.png')} style={{ width: size, height: size }} />
             {point && <View style={{

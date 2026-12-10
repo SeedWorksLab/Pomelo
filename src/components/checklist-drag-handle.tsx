@@ -1,6 +1,7 @@
 import { Animated, View } from 'react-native';
 import { useAppTheme } from '../theme';
 import { useRef } from 'react';
+import { dragTouchStyle } from './drag-touch-style';
 
 export function ChecklistDragHandle({ disabled, color, onStart, onEnd, offset }: {
   disabled: boolean; color: string; onStart: () => void; onEnd: (delta: { x: number; y: number }) => void; offset: Animated.ValueXY;
@@ -21,7 +22,7 @@ export function ChecklistDragHandle({ disabled, color, onStart, onEnd, offset }:
     }}
     onResponderTerminate={() => { offset.setValue(zero); onEnd(zero); }}
     onResponderTerminationRequest={() => false}
-    style={{ width: theme.spacing[8], height: theme.spacing[8], alignItems: 'center', justifyContent: 'center', touchAction: 'none' }}>
+    style={[{ width: theme.spacing[8], height: theme.spacing[8], alignItems: 'center', justifyContent: 'center' }, dragTouchStyle]}>
     <View pointerEvents="none" style={{ gap }}>
       {[0, 1, 2].map((row) => <View key={row} style={{ flexDirection: 'row', gap }}>
         {[0, 1].map((column) => <View key={column} style={{ width: dot, height: dot, borderRadius: theme.radii.pill, backgroundColor: color }} />)}
