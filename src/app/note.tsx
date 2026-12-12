@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, BackHandler, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Animated, AppState, BackHandler, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { ActivityIndicator, Button, Checkbox, Dialog, IconButton, Menu, Portal, Text } from 'react-native-paper';
 import { NoteEditorFrame } from '../components/note-editor-frame';
@@ -88,6 +88,8 @@ function NoteEditor({ note, newKind, initialLabelId, shared }: {
      items: note?.items ?? [], kind: note?.kind ?? newKind, background: note?.background ?? 'default',
     labelId: note?.labelId ?? initialLabelId ?? null, formats: note?.formats ?? {},
   }));
+  const [isPinned, setIsPinned] = useState(note?.pinned ?? false);
+  const [isArchived, setIsArchived] = useState(note?.archived ?? false);
   const latest = useRef(draft);
   const { title, body, kind, items, background } = draft;
   const [doneOpen, setDoneOpen] = useState(false);
@@ -110,6 +112,7 @@ function NoteEditor({ note, newKind, initialLabelId, shared }: {
   const [dragOffset] = useState(() => new Animated.ValueXY());
   const itemLayouts = useRef(new Map<string, { y: number; height: number }>());
   const [menu, setMenu] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [action, setAction] = useState<'items' | 'note' | null>(null);
   const [status, setStatus] = useState<SaveStatus>(note ? 'saved' : 'idle');
@@ -320,19 +323,22 @@ function NoteEditor({ note, newKind, initialLabelId, shared }: {
        else if (menu) setMenu(false);
        else leave();
      }}>
-        <View style={[styles.row, { paddingHorizontal: theme.spacing[2], paddingVertical: theme.spacing[1] }]}>
+        <View style={[styles.row, { paddingHorizontal: theme.spacing[2], paddingVertical: theme.spacing[1], gap: theme.spacing[1] }]}>
           <IconButton icon="arrow-left" iconColor={ink} accessibilityLabel={t('back')} disabled={savingExit} onPress={leave} />
-          <TextInput placeholder={t('title')} accessibilityLabel={t('title')} underlineColorAndroid="transparent"
-              onFocus={() => setField('title')}
-              placeholderTextColor={hint} style={[theme.fonts.headlineSmall, styles.field, styles.fill, textFormatStyle(draft.formats.title, ink)]}
-             value={title} onChangeText={(text) => edit({ title: text })} maxLength={NOTE_LIMITS.title} editable={!disabled} />
-          {(autosave.uuid || kind === 'checklist') && <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={
-            <IconButton icon="dots-vertical" iconColor={ink} accessibilityLabel="Note options" disabled={disabled} onPress={() => setMenu(true)} />
-          }>
-            {kind === 'checklist' && <Menu.Item title="Uncheck all items" onPress={() => { setItems(uncheckAll); setMenu(false); }} />}
-            {kind === 'checklist' && <Menu.Item title="Delete checked items" onPress={() => { setAction('items'); setMenu(false); }} />}
-            {autosave.uuid && !shared && <Menu.Item title="Move to trash" onPress={() => { setAction('note'); setMenu(false); }} />}
-          </Menu>}
+          <View style={styles.fill} />
+          {!shared && autosave.uuid && <IconButton icon={isPinned ? 'pin' : 'pin-outline'} iconColor={ink} accessibilityLabel={isPinned ? 'Unpin note' : 'Pin note'}
+            disabled={disabled} onPress={async () => { try { const { setNoteFlag } = await import('../database/notes'); await setNoteFlag(autosave.uuid!, 'pinned', !isPinned); setIsPinned(!isPinned); } catch { setError('Could not update pin.'); } }} style={styles.roundedSquare} />}
+          {!shared && cloud.client.canShare && <IconButton icon="account-multiple-plus-outline" iconColor={ink}
+            accessibilityLabel={t('collaborators')} disabled={disabled || !autosave.uuid} onPress={async () => { if (await autosave.flush()) setMembersOpen(true); }}
+            style={styles.roundedSquare} />}
+          {!shared && autosave.uuid && <IconButton icon="archive-outline" iconColor={ink} accessibilityLabel={isArchived ? 'Unarchive note' : 'Archive note'}
+            disabled={disabled} onPress={async () => { try { const { setNoteFlag } = await import('../database/notes'); await setNoteFlag(autosave.uuid!, 'archived', !isArchived); setIsArchived(!isArchived); } catch { setError('Could not update archive.'); } }} style={styles.roundedSquare} />}
+       </View>
+       <View style={{ paddingHorizontal: theme.spacing[4], marginTop: theme.spacing[7] }}>
+         <TextInput placeholder={t('title')} accessibilityLabel={t('title')} underlineColorAndroid="transparent"
+             onFocus={() => setField('title')}
+             placeholderTextColor={hint} style={[theme.fonts.headlineSmall, styles.field, textFormatStyle(draft.formats.title, ink)]}
+            value={title} onChangeText={(text) => edit({ title: text })} maxLength={NOTE_LIMITS.title} editable={!disabled} />
        </View>
        <View style={styles.fill}>
           {kind === 'checklist' ?
@@ -370,28 +376,21 @@ function NoteEditor({ note, newKind, initialLabelId, shared }: {
          {status === 'error' && <Button onPress={() => void autosave.flush()}>Retry</Button>}
          {shared && status === 'error' && <Button onPress={() => { autosave.discardPending(); leave(); }}>Discard and close</Button>}
       </View>}
-        <View style={[styles.row, { paddingHorizontal: theme.spacing[3], borderTopWidth: StyleSheet.hairlineWidth,
-          borderColor: theme.colors.outlineVariant }]}>
+        <View style={[styles.row, { paddingHorizontal: theme.spacing[3], paddingBottom: theme.spacing[5], paddingTop: theme.spacing[2], gap: theme.spacing[1] }]}>
           <IconButton icon="palette-outline" iconColor={ink} accessibilityLabel="Note background" accessibilityState={{ expanded: appearanceOpen }}
-            disabled={disabled} onPress={() => { setFormatOpen(false); setAppearanceOpen(!appearanceOpen); }} />
+            disabled={disabled} onPress={() => { setFormatOpen(false); setAppearanceOpen(!appearanceOpen); }} style={styles.roundIcon} />
          <IconButton icon="format-text" iconColor={ink} accessibilityLabel="Text formatting" accessibilityState={{ expanded: formatOpen }}
            disabled={disabled} onPress={() => {
               setAppearanceOpen(false);
              setFormatOpen(!formatOpen);
-           }} />
+           }} style={styles.roundIcon} />
           {!shared && <IconButton icon="label-outline" iconColor={ink} accessibilityLabel="Choose label" disabled={disabled} onPress={async () => {
            try { setLabels(await getLabels()); setLabelsOpen(true); }
            catch { setError('Could not load labels. Try again.'); }
-          }} />}
-          {!shared && cloud.client.canShare && <IconButton icon="account-multiple-plus-outline" iconColor={ink}
-            accessibilityLabel={t('collaborators')} disabled={disabled || !autosave.uuid} onPress={async () => {
-              if (await autosave.flush()) setMembersOpen(true);
-            }} />}
-         <Text variant="bodySmall" style={[styles.fill, { color: hint }]}>
-           {shared && shareRole === 'viewer' ? 'View only' : status === 'pending' ? 'Saving…' :
-             status === 'saved' ? shared ? 'Saved to shared note' : 'Saved locally' : ''}
-        </Text>
-      </View>
+          }} style={styles.roundIcon} />}
+         <View style={styles.fill} />
+         {(autosave.uuid || kind === 'checklist') && <IconButton icon="dots-vertical" iconColor={ink} accessibilityLabel="More options" disabled={disabled} onPress={() => setMoreOpen(true)} style={styles.roundIcon} />}
+       </View>
         <Portal>
           {membersOpen && autosave.uuid && <CollaboratorsDialog uuid={autosave.uuid} onClose={() => setMembersOpen(false)} />}
          <Dialog visible={labelsOpen} onDismiss={() => setLabelsOpen(false)}>
@@ -438,6 +437,22 @@ function NoteEditor({ note, newKind, initialLabelId, shared }: {
           </Dialog.Actions>
         </Dialog>
       </Portal>
+        <Modal visible={moreOpen} transparent animationType="slide" onRequestClose={() => setMoreOpen(false)}>
+          <Pressable style={styles.sheetBackdrop} onPress={() => setMoreOpen(false)} />
+          <View style={[styles.sheet, { backgroundColor: theme.colors.surface, paddingBottom: (theme.spacing[6] || 24) + 16 }]}>
+            <View style={styles.sheetHandle} />
+            <Text style={{ paddingHorizontal: theme.spacing[4], paddingTop: theme.spacing[2], paddingBottom: theme.spacing[3], color: theme.colors.onSurfaceVariant }}>
+              {(() => {
+                const ts = (note as any)?.updatedAt || (note as any)?.createdAt;
+                return ts ? `Last edited: ${new Date(ts).toLocaleString()}` : '';
+              })()}
+            </Text>
+            {kind === 'checklist' && <Button mode="text" icon="checkbox-marked-circle-outline" onPress={() => { setItems(uncheckAll); setMoreOpen(false); }}>Uncheck all items</Button>}
+            {kind === 'checklist' && <Button mode="text" icon="delete-sweep-outline" onPress={() => { setAction('items'); setMoreOpen(false); }}>Delete checked items</Button>}
+            {autosave.uuid && !shared && <Button mode="text" icon="delete-outline" onPress={() => { setAction('note'); setMoreOpen(false); }}>Delete note</Button>}
+            <Button mode="text" icon="magnify" onPress={() => { setMoreOpen(false); setError('Search in note is not available yet.'); }}>Search in note</Button>
+          </View>
+        </Modal>
     </NoteEditorFrame>
   );
 }
@@ -449,4 +464,9 @@ const styles = StyleSheet.create({
   item: { flex: 1, minWidth: 0, paddingVertical: 0, outlineWidth: 0 },
   start: { alignSelf: 'flex-start' },
   palette: { flexGrow: 0, maxHeight: 144 },
+  roundedSquare: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, borderColor: 'rgba(128,128,128,0.5)' },
+  roundIcon: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, borderColor: 'rgba(128,128,128,0.45)' },
+  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' },
+  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24 },
+  sheetHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(0,0,0,0.2)', marginTop: 10, marginBottom: 6 },
 });

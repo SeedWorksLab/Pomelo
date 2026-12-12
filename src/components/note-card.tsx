@@ -1,8 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useRecyclingState } from '@shopify/flash-list';
 import { Animated, Image, Platform, StyleSheet, View, type GestureResponderEvent } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { Card, IconButton, Menu, Text } from 'react-native-paper';
+import { Card, Text } from 'react-native-paper';
 import type { Label, NotePreview } from '../models/note';
 import { useAppTheme } from '../theme';
 import { backgroundColor, backgroundImage, defaultImageOpacity, localImageOptions } from '../theme/backgrounds';
@@ -31,30 +30,10 @@ interface Props {
   onTrash: (uuid: string, operation: 'trash' | 'restore' | 'erase') => void;
 }
 
-function InsertionMarker({ edge, reducedMotion }: { edge: 'top' | 'bottom'; reducedMotion: boolean }) {
-  const theme = useAppTheme();
-  const [progress] = useState(() => new Animated.Value(reducedMotion ? 1 : 0));
-  useEffect(() => {
-    if (reducedMotion) { progress.setValue(1); return; }
-    const reveal = Animated.timing(progress, { toValue: 1, duration: 130, useNativeDriver: true });
-    reveal.start();
-    return () => reveal.stop();
-  }, [progress, reducedMotion]);
-  return <Animated.View pointerEvents="none" style={{
-    position: 'absolute', [edge]: 0, left: 0, right: 0, alignItems: 'center',
-    flexDirection: edge === 'top' ? 'column' : 'column-reverse', opacity: progress,
-    transform: [{ scaleX: progress.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) }],
-  }}>
-    <View style={{ alignSelf: 'stretch', height: theme.spacing[1], backgroundColor: theme.colors.primary, borderRadius: theme.radii.pill }} />
-    <Text variant="labelSmall" style={{ backgroundColor: theme.colors.primary, color: theme.colors.onPrimary,
-      borderRadius: theme.radii.small, paddingHorizontal: theme.spacing[2] }}>{edge === 'top' ? 'Drop before' : 'Drop after'}</Text>
-  </Animated.View>;
-}
 
 export const NoteCard = memo(function NoteCard({ note, label, width, onOpen, onFlag, onMove, onDrop, onHover,
   onCancel, onRegister, insertAt, reducedMotion, canMove, onTrash }: Props) {
   const theme = useAppTheme();
-  const [menu, setMenu] = useRecyclingState(false, [note.uuid]);
   const { preferences } = usePreferences();
   const [translation] = useState(() => new Animated.ValueXY());
   const [dragging, setDragging] = useRecyclingState(false, [note.uuid]);
@@ -87,31 +66,28 @@ export const NoteCard = memo(function NoteCard({ note, label, width, onOpen, onF
   const content = <View style={{ padding: theme.spacing[3] }}>
     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
        <Text variant="titleMedium" numberOfLines={2} style={[{ flex: 1 }, textFormatStyle(note.formats?.title, ink)]}>{note.title || 'Untitled note'}</Text>
-      <View nativeID={`note-actions-${note.uuid}`}><Menu visible={menu} onDismiss={() => setMenu(false)} anchor={
-        <IconButton size={18} icon="dots-vertical" iconColor={ink} accessibilityLabel={`Options for ${note.title || 'untitled note'}`} onPress={() => setMenu(true)} style={{ margin: 0 }} />
-      }>
-         {!note.trashedAt && <Menu.Item title={note.pinned ? 'Unpin note' : 'Pin note'} leadingIcon="pin-outline"
-           onPress={() => { setMenu(false); onFlag(note.uuid, 'pinned', !note.pinned); }} />}
-         {!note.trashedAt && <Menu.Item title={note.archived ? 'Restore from archive' : 'Archive note'} leadingIcon="archive-outline"
-           onPress={() => { setMenu(false); onFlag(note.uuid, 'archived', !note.archived); }} />}
-         {canMove && <Menu.Item title="Move note earlier" leadingIcon="arrow-up"
-           onPress={() => { setMenu(false); onMove(note.uuid, -1); }} />}
-         {canMove && <Menu.Item title="Move note later" leadingIcon="arrow-down"
-           onPress={() => { setMenu(false); onMove(note.uuid, 1); }} />}
-         <Menu.Item title={note.trashedAt ? 'Restore note' : 'Move to trash'} leadingIcon={note.trashedAt ? 'restore' : 'trash-can-outline'}
-           onPress={() => { setMenu(false); onTrash(note.uuid, note.trashedAt ? 'restore' : 'trash'); }} />
-         {note.trashedAt && <Menu.Item title="Delete permanently" leadingIcon="delete-forever-outline"
-           onPress={() => { setMenu(false); onTrash(note.uuid, 'erase'); }} />}
-      </Menu></View>
+      
     </View>
     {note.pinned && <Text variant="labelSmall" style={{ color: ink }}>Pinned</Text>}
     {!!note.preview && <View style={{ marginTop: theme.spacing[2], overflow: 'hidden' }}>
-       <Text variant="bodyMedium" numberOfLines={preferences.cutoff} style={{ color: ink }}>
-         {note.kind === 'text' ? note.preview.split('\n').map((paragraph, index) => <Text key={index}
-           style={textFormatStyle(paragraphFormat(note.formats ?? {}, index), ink)}>{index > 0 ? '\n' : ''}{paragraph}</Text>) : note.preview}
-       </Text>
-      {(note.preview.length >= 120 || note.preview.split('\n').length > preferences.cutoff) &&
-        <LinearGradient pointerEvents="none" colors={[`${color}00`, color]} style={styles.fade} />}
+       {note.kind === 'checklist' ? (() => {
+         const lines = note.preview.split('\n');
+         const unchecked = lines.filter((l) => l.startsWith('☐'));
+         const checkedCount = lines.filter((l) => l.startsWith('☑')).length;
+         const truncated = note.preview.length >= 120 || unchecked.length > preferences.cutoff;
+         return <>
+           <Text variant="bodyMedium" numberOfLines={preferences.cutoff} style={{ color: ink }}>{unchecked.join('\n') || 'No unchecked items'}</Text>
+           {truncated && <Text variant="bodySmall" style={{ color: ink, opacity: 0.7 }}>…</Text>}
+           {checkedCount > 0 && <Text variant="bodySmall" style={{ color: ink, opacity: 0.6 }}>+ {checkedCount} checked item{checkedCount === 1 ? '' : 's'}</Text>}
+         </>;
+       })() : <>
+         <Text variant="bodyMedium" numberOfLines={preferences.cutoff} style={{ color: ink }}>
+           {note.preview.split('\n').map((paragraph, index) => <Text key={index}
+             style={textFormatStyle(paragraphFormat(note.formats ?? {}, index), ink)}>{index > 0 ? '\n' : ''}{paragraph}</Text>)}
+         </Text>
+         {(note.preview.length >= 120 || note.preview.split('\n').length > preferences.cutoff) &&
+           <Text variant="bodySmall" style={{ color: ink, opacity: 0.7 }}>…</Text>}
+       </>}
      </View>}
     {label && <NoteLabelBadge label={label} />}
    </View>;
@@ -142,11 +118,7 @@ export const NoteCard = memo(function NoteCard({ note, label, width, onOpen, onF
        {content}
     </Card>
     </WebNoteDrag>
-    {insertAt && <InsertionMarker key={insertAt} edge={insertAt} reducedMotion={reducedMotion} />}
     </View>
   </Animated.View>;
 });
 
-const styles = StyleSheet.create({
-  fade: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 24 },
-});

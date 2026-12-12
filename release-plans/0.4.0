@@ -1,0 +1,23 @@
+On android, the sidebar (menu) doesnt go over the bottom or top bars of android (navigation gesture, and top notification bar). This should be fixed, to make it look seamless
+Option to scroll notes, if home screen is full. Also, if there arent more notes than fit on the screen, a small shuffle up and down should still be possible
+On note editing screen: remove the "saved locally" text from the bottom. Remove the little separator bar from the bottom of the note editor screen. Move the three dots currently next to the note title to the bottom of the page, at the right end. In one line with the other edit icons. Move all those icons up a bit, so there is a bit more space between the bottom of the screen and the icons (say like 20 pixels higher start). Also add a round circle around the icons, as like a border, they are inside.
+On the editor screen, move the title down. The way it should now be structured, there should be a bit of space (same as now) between the phones notification bar and the top edit bar starting. Then there should be a lot of space, say like 3x as much as between the top and the edit bar starting, between the edit bar and the note title starting. In the edit bar, on the right (i.e. the bar that has the back arrow) should be the option to pin the note, add collaborators, and archive the note. All three of these buttons should be in a rounded square.
+For the bottom right three dot menu on the note editing page, when clicked on, a full on bottom menu should come up. This should cover the bottom of the screen, be rounded on the top edges, and take up as much space as it needs to fit the items inside. Here, there should be at the top of the menu an "Last edited: <TIMESTAMP>" text, and then as clickable buttons below the option to delete the note, and search in the note
+The app should be styled by googles material you, to fit to the phones theme: the background of the notes screen (not the note edit screen, but the home screen, where all the notes reside) should be matched to the darker accent. This hsould apply all throughout the app, and also include androids gesture bar and the notification bar. The left side menu on the home screen should also be themed,  by a lighter accent. Again, notification and gesture bar as well. The create a note button should also be themed, as should all the buttons on the note editing screen (circle buttons on the bottom, rounded squares on the top)
+On the home screen, remove the three dots from the top right of the notes.
+For checklist notes on the home screen, only unchecked notes should be shown in the preview, and at the bottom (above the project label) in a lighter gray color should be a "+ ... checked items" text. Also, if the preview cannot fit all of the note, it cut some off, then there should be a ... shown (still above the + X elements of checklist items) for every note type
+When dragging notes around, very often the dragged note jumps all around on other notes being reordered. It shouldnt jump away from the users finger. Also, when dragging remove the green "below" and "above" markers from notes. And the non-dragged notes shifting around should have an animation, not just immediately jumping
+For android updates: currently, all app builds are complaining that they are not official production signed builds, and auto update doesnt work. Fix it
+
+On web, "Allow coconut" is requested initially - It should be allow pomelo access, not coocnut
+On the seed website account page, under authorized apps, Pomelo doesnt show its icons
+On web, login page is with white text on white background - fix to be readable
+On web, even after having logged in once, there is this thing required almost every time:
+
+Pomelo
+Sign in with your Seed account to open Pomelo on the web.
+Allow Seed Cloud to sync my notebook
+
+This breaks the flow. Once signed in, users should stay logged in for longer, and going to pomelo.seedworkslab.de should show them their notes as quick as possible
+For shrared notes: This shouldnt be a separate section anywhere. Shared notes appear simply on the main "Notes" screen, with the collaborating users profile pictures appearing at the bottom of the screen. Invites to shared notes should be shown at the top of the notes screen, as a "X invited you to collaborate on note: Y. Accept / Decline"
+

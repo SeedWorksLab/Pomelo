@@ -209,6 +209,7 @@ export default function NotesScreen() {
            masonry
            optimizeItemArrangement={false}
           scrollEnabled={!dragging}
+          alwaysBounceVertical
           maintainVisibleContentPosition={{ disabled: true }}
           contentContainerStyle={{ padding: theme.spacing[2], paddingBottom: 100 }}
           onScroll={layoutChanged}
