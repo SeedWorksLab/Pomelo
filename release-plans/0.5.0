@@ -1,0 +1,9 @@
+Quick fixes to UI: on home screen, remove the little background strip behind the search bar. It shouldnt have its own background
+- On checklist type notes, the dragging of an item should be clamped: it can be dragged either up and down, or to the left and right, not both at the same time. Dragging up and down reorders it, with the sub-items going with it. Dragging left or right indents/unindents it, however it can only be dragged to those two limits. An unindented note can only be dragged as far as indented goes, not further. Also, make indented items' drag icons (the 6 dots) be right below unindented items' checkboxes (i.e. move it further in)
+
+New features:
+- On home screen, there should be in the space between the search bar and the first notes starting (with some padding) a pill, with two sides: on the left, Personal, and on the right, Work. Switching between these, by clicking on the pill, immediately changes which notes are visible. This is simply a filter. Simple notes can only be personal or work. This isnt a label or a tag, however, on the note edit screen, in the bottom menu, opened by clicking on the bottom right three dots, should have an option to "Move to X", with X being the opposite of what it is (i.e. a work note can be moved to personal, a personal to work). The note types remain the same, just a quick filter with the intention to be able to separate work to dos from personal ones
+In settings, in appearance, there should be an option to choose whether Work or Personal is the default when the app is opened
+
+Projects in Pomelo:
+- On the side menu of pomelo, below Labels, there should be a new section called Projects. Projects are a first level resident in Pomelo. They are their own thing, independent of personal Notes or labels. They are a way to organize projects, have a clear overview, and see what comes next.
