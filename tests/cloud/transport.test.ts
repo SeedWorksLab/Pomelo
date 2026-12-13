@@ -49,6 +49,14 @@ it('uses bounded streaming, fixed schema, no cookies, and no redirects', async (
   }));
   expect(fetchMock.mock.calls[0][0]).not.toContain('test-user-token');
 });
+it('targets the public schema only for the shared Seed usage report', async () => {
+  const usagePath = '/rest/v1/rpc/seed_report_app_usage';
+  fetchMock.mockResolvedValue(response([], { url: `${SEED_CLOUD_ORIGIN}${usagePath}` }));
+  await cloudRequest(usagePath, { p_app_slug: 'pomelo' }, 'test-user-token', new AbortController().signal, true);
+  expect(fetchMock).toHaveBeenCalledWith(`${SEED_CLOUD_ORIGIN}${usagePath}`, expect.objectContaining({
+    headers: expect.objectContaining({ 'Content-Profile': 'public', 'Accept-Profile': 'public' }),
+  }));
+});
 it('aborts oversized responses even if content-length is absent or dishonest', async () => {
   fetchMock.mockResolvedValue(response([new Uint8Array(1_500_000), new Uint8Array(600_000)]));
   await expect(request()).rejects.toThrow('exceeds limit');

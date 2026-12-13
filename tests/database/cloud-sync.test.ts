@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { MIGRATIONS } from '../../src/database/migrations';
 import { getDatabase } from '../../src/database/database';
-import { applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes } from '../../src/database/cloud-sync';
+import { applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getNotebookUsage, getPendingNotes, getUsageReportAt, setUsageReportAt } from '../../src/database/cloud-sync';
 import { createNote, deleteNote, getNote, moveNote, publishSharedStyle, saveNoteDraft, setNoteFlag, updateNote } from '../../src/database/notes';
 
 jest.mock('../../src/database/database', () => ({ getDatabase: jest.fn() }));
@@ -72,6 +72,17 @@ it('journals initial notes and every mutation, including reorder and tombstones'
   pending = await getPendingNotes();
   expect(pending).toHaveLength(2);
   expect(pending.find((p) => p.note.uuid === second)?.note.deletedAt).not.toBeNull();
+});
+it('counts only live notes for the aggregate usage report', async () => {
+  await seed();
+  const removed = await createNote({ title: 'Discard', body: 'Temporary' });
+  await deleteNote(removed);
+  const usage = await getNotebookUsage();
+  expect(usage.recordCount).toBe(1);
+  expect(usage.byteCount).toBeGreaterThan(0);
+  expect(await getUsageReportAt()).toBeNull();
+  await setUsageReportAt(123456);
+  expect(await getUsageReportAt()).toBe(123456);
 });
 it('keeps checklist indentation and styling local when a checklist gets a remote edit', async () => {
   await bindCloudOwner(owner);

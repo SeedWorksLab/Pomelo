@@ -87,4 +87,58 @@ export const MIGRATIONS = [
     description: 'Remember explicit opt-in to publish a note’s formatting',
     sql: 'ALTER TABLE notes ADD COLUMN shared_style_sync INTEGER NOT NULL DEFAULT 0 CHECK(shared_style_sync IN (0, 1));',
   },
+  {
+    id: 7,
+    description: 'Personal/work workspace, projects, phases and project requirements',
+    sql: `
+      ALTER TABLE notes ADD COLUMN workspace TEXT NOT NULL DEFAULT 'personal' CHECK(workspace IN ('personal', 'work'));
+      ALTER TABLE notes ADD COLUMN project_phase_id TEXT;
+      ALTER TABLE notes ADD COLUMN project_default INTEGER NOT NULL DEFAULT 0 CHECK(project_default IN (0, 1));
+      CREATE INDEX notes_workspace_idx ON notes(workspace, archived, pinned DESC, position, updated_at DESC, uuid)
+        WHERE deleted_at IS NULL AND trashed_at IS NULL AND project_phase_id IS NULL;
+
+      CREATE TABLE projects (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'parked', 'finished')),
+        parent_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        position REAL NOT NULL DEFAULT 0,
+        archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0, 1)),
+        trashed_at TEXT,
+        deleted_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX projects_parent_idx ON projects(parent_id, position, updated_at DESC, id) WHERE deleted_at IS NULL;
+
+      CREATE TABLE project_requirements (
+        id TEXT PRIMARY KEY NOT NULL,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL DEFAULT '',
+        done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0, 1)),
+        value INTEGER NOT NULL DEFAULT 5 CHECK(value BETWEEN 1 AND 10),
+        difficulty INTEGER NOT NULL DEFAULT 5 CHECK(difficulty BETWEEN 1 AND 10),
+        price_eur REAL NOT NULL DEFAULT 0 CHECK(price_eur >= 0),
+        position REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX project_requirements_project_idx ON project_requirements(project_id, position, id);
+
+      CREATE TABLE project_phases (
+        id TEXT PRIMARY KEY NOT NULL,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL DEFAULT '',
+        prerequisites TEXT NOT NULL DEFAULT '',
+        budget_eur REAL NOT NULL DEFAULT 0 CHECK(budget_eur >= 0),
+        spend_eur REAL NOT NULL DEFAULT 0 CHECK(spend_eur >= 0),
+        position REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX project_phases_project_idx ON project_phases(project_id, position, id);
+      CREATE INDEX notes_project_phase_idx ON notes(project_phase_id, pinned DESC, position, updated_at DESC, uuid)
+        WHERE deleted_at IS NULL AND trashed_at IS NULL;
+    `,
+  },
 ] as const;

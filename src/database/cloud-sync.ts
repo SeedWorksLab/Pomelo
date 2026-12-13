@@ -5,6 +5,9 @@ import { mergeNotes, type PendingNote, type RemoteNote, type SyncNote } from '..
 import { parseSyncNote } from '../cloud/validation';
 import { SEED_CLOUD_ORIGIN } from '../cloud/network-policy';
 import { buildSharedStyle } from '../cloud/shared-style';
+import { utf8ByteLength } from '../services/text-bytes';
+
+const USAGE_REPORT_KEY = 'seed_usage_report_at';
 
 interface StoredNoteRow {
   uuid: string; title: string; body: string; pinned: number; archived: number;
@@ -59,6 +62,36 @@ export async function bindCloudOwner(owner: string, origin = SEED_CLOUD_ORIGIN):
     const result = await db.runAsync(`UPDATE cloud_state SET owner = ?, sync_origin = ?
       WHERE id = 1 AND ((owner IS NULL AND sync_origin IS NULL) OR (owner = ? AND sync_origin = ?))`, owner, origin, owner, origin);
     if (result.changes !== 1) throw new Error('This notebook is bound to another account. Sign in with its original server and account.');
+  });
+}
+
+/** Aggregate notebook size for the Seed account portal; note text never leaves the device. */
+export async function getNotebookUsage(): Promise<{ recordCount: number; byteCount: number }> {
+  return serializeWrite(async () => {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<SyncRow>(`${select} WHERE n.deleted_at IS NULL`);
+    let byteCount = 0;
+    for (const row of rows) byteCount += utf8ByteLength(JSON.stringify(snapshot(row)));
+    return { recordCount: rows.length, byteCount };
+  });
+}
+
+export async function getUsageReportAt(): Promise<number | null> {
+  return serializeWrite(async () => {
+    const row = await (await getDatabase()).getFirstAsync<{ value: string }>(
+      'SELECT value FROM preferences WHERE key = ?', USAGE_REPORT_KEY,
+    );
+    const value = Number(row?.value);
+    return Number.isFinite(value) && value > 0 ? value : null;
+  });
+}
+
+export async function setUsageReportAt(value: number): Promise<void> {
+  await serializeWrite(async () => {
+    await (await getDatabase()).runAsync(
+      'INSERT INTO preferences(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      USAGE_REPORT_KEY, String(value),
+    );
   });
 }
 

@@ -27,6 +27,7 @@ const ALLOWED_PATHS = new Set([
   '/rest/v1/rpc/pomelo_sync_pull',
   '/rest/v1/rpc/pomelo_profile',
   '/rest/v1/rpc/pomelo_collaborate',
+  '/rest/v1/rpc/seed_report_app_usage',
 ]);
 
 export function assertSeedCloudRequest(url: string, consent: boolean, custom?: CustomCloud, oauth = false): void {

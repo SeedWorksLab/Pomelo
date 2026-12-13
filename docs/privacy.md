@@ -11,7 +11,9 @@ after opt-in, GitHub when the user opens release notes or manually checks for
 updates, and GitHub automatically only if Android updates are enabled.
 Sync requires the compatible backend described in `docs/seed-cloud.md`.
 In-app updates require an official production-signed build. There are no
-analytics, crash uploaders or remote fonts.
+third-party analytics, crash uploaders or remote fonts. After signing in to a
+Seed account, Pomelo reports the connection and aggregate notebook size to Seed
+Cloud as described below.
 User-selected background images are copied into private
 app storage using the system image picker; they are never uploaded. Bundled
 Pomelo artwork is local. Removing a background does not immediately erase its
@@ -51,13 +53,31 @@ session with another server. A notebook stays bound to its first server and
 account even after sign-out. The app does not transfer it to another server.
 Users can turn sync off without losing their local notes.
 
+### Seed account usage report
+
+Signing in to official Seed Cloud follows the same account convention as Coconut
+and Banana. Pomelo reports the app slug `pomelo`, a platform connection label
+(`Pomelo (android)` or `Pomelo (web)`), the number of non-deleted local notes, and
+the UTF-8 byte size of their serialized sync records. The shared
+`seed_report_app_usage` RPC stores the latest report time and updates that
+platform connection's last-seen time. The report is sent once immediately after
+sign-in and at most once every 24 hours while signed in.
+
+This tells the SeedWorks account portal only that this Pomelo platform connected,
+when it last reported, and roughly how much note data it holds. It never includes
+note text, titles, checklist items, labels, images, search terms, credentials or
+a stable device identifier. Custom Supabase servers never receive the report
+because they do not host the SeedWorks account registry. A reporting failure is
+ignored and never blocks local saving or note sync.
+
 ### Sync transport
 
 `src/cloud/network-policy.ts` permits only the exact official or user-confirmed
-HTTPS origin, narrow Auth endpoints, and the Pomelo RPCs. It rejects URL
-credentials, alternate ports/hosts, fragments, unknown paths and queries other
-than exact Auth grant/local-logout parameters. `src/cloud/transport.ts` is the
-sole sync transport. The Seed account profile RPC is not used for custom servers.
+HTTPS origin, narrow Auth endpoints, the Pomelo RPCs and the shared Seed usage
+report. It rejects URL credentials, alternate ports/hosts, fragments, unknown
+paths and queries other than exact Auth grant/local-logout parameters.
+`src/cloud/transport.ts` is the sole sync transport. The Seed account profile
+and usage RPCs are not used for custom servers.
 
 The transport requires explicit opt-in, validates every request, uses Expo's
 streaming fetch, rejects redirects (`redirect: 'error'`), omits ambient cookies,
@@ -78,8 +98,11 @@ Existing email/password sessions have platform-wide authority and are not OAuth 
 storage, refresh, redirect/egress behavior and disabling access require staging
 and release-device verification before shipping.
 Do not send notes, usage counts or device details just because the shared
-platform supports reporting them. Any such reporting needs a specific purpose
-and explicit consent; it is not part of this scaffold.
+platform supports reporting them. Seed account reporting is the explicit
+exception: after official Seed Cloud sign-in, Pomelo sends the connection label
+and aggregate notebook size described below. It never sends note content,
+titles, labels, images, search terms or credentials. Any further reporting needs
+a specific purpose and explicit consent.
 
 Remote Pomelo tables need per-user RLS, narrowly granted RPCs, registration in
 `public.seed_apps`, and schema exposure in the central `../Supabase` repository.
@@ -97,29 +120,31 @@ must accept in Pomelo before receiving note content. Owners can change roles or
 remove access; recipients can leave. The server checks authorization for every
 read and edit. Personal labels and local pictures remain on the device.
 Revocation prevents further reads through Pomelo; it cannot erase content a
-recipient has already seen or copied. Usage statistics are not uploaded.
+recipient has already seen or copied. Shared-note activity is not included in
+the aggregate Seed account usage report.
 
 ## GitHub release notes and Android updates
 
 - **Release notes.** When a user opens a release-notes view, Pomelo may fetch
   public release metadata and notes for the official `SeedWorksLab/Pomelo`
-  and `SeedWorksLab/Grape` repositories through GitHub’s HTTPS releases API.
-  Treat release text as untrusted; do not load images, embeds or arbitrary links
-  from it automatically. Grape is a read-only release-notes source, not a source
-  of Pomelo updates.
-- **Automatic updates.** Users may opt in separately to periodic checks,
-  automatic download and installation handoff for newer official Pomelo Android
-  APKs. Show download and install progress in the app or a system notification.
-  Users can cancel a download, disable future automatic checks, and decline
+  repository through GitHub’s HTTPS releases API. Treat release text as
+  untrusted; do not load images, embeds or arbitrary links from it
+  automatically. Pomelo shows only its own release notes.
+- **Automatic updates.** Users may opt in separately to update checks, an
+  in-app notice and download/installation handoff for newer official Pomelo
+  Android APKs. Show download and install progress in the app or a system
+  notification. Users can cancel a download, disable future checks, and decline
   Android’s installation prompts. Respect Android permissions and confirmation;
   never bypass its installer checks. No Seed account is required.
 - **Trusted packages only.** Pin the Pomelo release repository, the expected
-  Android package (`lab.seedworks.pomelo`) and a trusted production signer.
-  Verify the package, signer and newer version before handing it to Android.
-  A public or debug signing key is not a trusted production signer. Allow only
-  the official HTTPS release and approved GitHub asset hosts; validate each
-  necessary asset redirect explicitly. Bound check frequency, download size,
-  timeouts and retries. Do not install APKs from a user-supplied URL.
+  Android package (`lab.seedworks.pomelo`) and the installed app’s signing
+  certificate. Verify the package, signer and newer version before handing it
+  to Android. Public releases must use the SeedWorks production signer; a debug
+  key is acceptable only for local test builds and only updates other builds
+  signed with that same key. Allow only the official HTTPS release and approved
+  GitHub asset hosts; validate each necessary asset redirect explicitly. Bound
+  check frequency, download size, timeouts and retries. Do not install APKs from
+  a user-supplied URL.
 - **No notebook or account data goes to GitHub.** Requests contain only what is
   needed to look up public releases or download the APK. No GitHub token,
   cookies, Seed or Supabase credentials, note data, or stable device identifiers

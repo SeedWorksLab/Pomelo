@@ -1,13 +1,15 @@
 import { useRef, useState } from 'react';
-import { ScrollView } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { Button, List, SegmentedButtons, Text } from 'react-native-paper';
 import { router, useLocalSearchParams } from 'expo-router';
 import { usePreferences } from '../theme/preferences';
 import { useAppTheme } from '../theme';
+import { colorSchemeIds, colorSchemes } from '../theme/tokens/colors';
 import type { Preferences } from '../database/preferences';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CloudSettings } from '../components/cloud-settings';
 import { ReleaseNotes } from '../components/release-notes';
+import { About } from '../components/about';
 import { UpdateSettings } from '../components/update-settings';
 import { languages, useLanguage, type Language } from '../theme/language';
 
@@ -50,9 +52,29 @@ export default function SettingsScreen() {
     <Text variant="titleMedium">Theme</Text>
     <SegmentedButtons value={preferences.mode} onValueChange={(mode) => void save({ ...preferences, mode: mode as Preferences['mode'] })}
       buttons={['system', 'light', 'dark'].map((value) => ({ value, label: value, disabled: saving }))} />
+    <Text variant="titleMedium">{t('colorScheme')}</Text>
+    {colorSchemeIds.map((id) => {
+      const scheme = colorSchemes[id];
+      const preview = theme.dark ? scheme.dark : scheme.light;
+      const selected = preferences.scheme === id;
+      return <List.Item key={id} title={scheme.label} description={scheme.description} disabled={saving}
+        accessibilityLabel={`${scheme.label} color scheme`} accessibilityState={{ selected }}
+        left={() => <View style={{ justifyContent: 'center' }}>
+          <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: preview.background,
+            borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.outlineVariant,
+            alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: preview.primary }} />
+          </View>
+        </View>}
+        right={selected ? (props) => <List.Icon {...props} icon="check" /> : undefined}
+        onPress={() => void save({ ...preferences, scheme: id })} />;
+    })}
     <Text variant="titleMedium">Note preview cutoff</Text>
     <SegmentedButtons value={String(preferences.cutoff)} onValueChange={(value) => void save({ ...preferences, cutoff: Number(value) })}
       buttons={[3, 5, 8].map((value) => ({ value: String(value), label: `${value} lines`, disabled: saving }))} />
+    <Text variant="titleMedium">{t('defaultWorkspace')}</Text>
+    <SegmentedButtons value={preferences.defaultWorkspace} onValueChange={(value) => void save({ ...preferences, defaultWorkspace: value as 'personal' | 'work' })}
+      buttons={[{ value: 'personal', label: t('personal'), disabled: saving }, { value: 'work', label: t('work'), disabled: saving }]} />
     <Text>Long press a note to drag it. Notes stay within their pinned or unpinned group. Use the arrow controls to move notes without dragging.</Text>
     <Text>SQLite remains the local source of truth, and accounts are optional. Device storage is not encrypted by Pomelo. Keep another copy of important notes.</Text>
     <Text accessibilityLiveRegion="polite" style={{ color: error || loadError ? theme.colors.error : theme.colors.onSurface }}>
@@ -60,10 +82,7 @@ export default function SettingsScreen() {
     </Text>
     {saving && <Button loading>Saving settings</Button>}
     </>}
-    {page === 'about' && <>
-      <Text>Pomelo keeps your notes on this device. An account is optional.</Text>
-      <Text variant="labelMedium">Pomelo · SeedWorks Lab</Text>
-    </>}
+    {page === 'about' && <About />}
   </ScrollView>
   </SafeAreaView>;
 }

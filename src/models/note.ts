@@ -1,3 +1,5 @@
+export type Workspace = 'personal' | 'work';
+
 export interface Note {
   uuid: string;
   title: string;
@@ -13,6 +15,9 @@ export interface Note {
   labelId?: string | null;
   trashedAt?: string | null;
   formats?: NoteFormats;
+  workspace?: Workspace;
+  projectPhaseId?: string | null;
+  projectDefault?: boolean;
 }
 
 export interface NoteInput {
@@ -23,6 +28,9 @@ export interface NoteInput {
   background?: string;
   labelId?: string | null;
   formats?: NoteFormats;
+  workspace?: Workspace;
+  projectPhaseId?: string | null;
+  projectDefault?: boolean;
 }
 
 export interface Label { id: string; name: string; color: string }

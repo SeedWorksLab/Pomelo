@@ -28,6 +28,9 @@ interface NoteRow {
   label_id: string | null;
   trashed_at: string | null;
   format_json: string;
+  workspace?: 'personal' | 'work';
+  project_phase_id?: string | null;
+  project_default?: number;
 }
 
 function rowToNote(row: NoteRow): Note {
@@ -37,6 +40,8 @@ function rowToNote(row: NoteRow): Note {
     createdAt: row.created_at, updatedAt: row.updated_at, deletedAt: row.deleted_at,
     kind: row.kind, items: JSON.parse(row.items_json || '[]') as Note['items'], background: row.background,
     labelId: row.label_id, trashedAt: row.trashed_at, formats: JSON.parse(row.format_json) as Note['formats'],
+    workspace: (row as any).workspace ?? 'personal', projectPhaseId: (row as any).project_phase_id ?? null,
+    projectDefault: ((row as any).project_default ?? 0) === 1,
   };
 }
 
@@ -49,7 +54,7 @@ export async function getNote(uuid: string, db?: SQLiteDatabase): Promise<Note |
   return row ? rowToNote(row) : null;
 }
 
-export type NoteFilter = boolean | 'trash' | { labelId: string };
+export type NoteFilter = boolean | 'trash' | { labelId: string } | { workspace: 'personal' | 'work' } | { projectPhaseId: string };
 
 export async function getNotes(
   archived: NoteFilter, search: string, offset = 0, db?: SQLiteDatabase,
@@ -57,15 +62,30 @@ export async function getNotes(
   if (!db) return serializeWrite(async () => getNotes(archived, search, offset, await getDatabase()));
   const database = db ?? (await getDatabase());
   const pattern = `%${escapeSearchQuery(search)}%`;
-  const filter = archived === 'trash' ? 'trashed_at IS NOT NULL' : typeof archived === 'object'
-    ? 'trashed_at IS NULL AND label_id = ?' : 'trashed_at IS NULL AND archived = ?';
-  const args = archived === 'trash' ? [] : [typeof archived === 'object' ? archived.labelId : archived ? 1 : 0];
-  if (archived === 'trash') await purgeExpiredTrash(new Date(), database);
+  let filter = '';
+  const args: (string | number)[] = [];
+  if (archived === 'trash') {
+    filter = 'trashed_at IS NOT NULL';
+    await purgeExpiredTrash(new Date(), database);
+  } else if (typeof archived === 'object' && 'labelId' in archived) {
+    filter = 'trashed_at IS NULL AND project_phase_id IS NULL AND label_id = ?';
+    args.push(archived.labelId);
+  } else if (typeof archived === 'object' && 'workspace' in archived) {
+    filter = 'trashed_at IS NULL AND archived = 0 AND project_phase_id IS NULL AND workspace = ?';
+    args.push(archived.workspace);
+  } else if (typeof archived === 'object' && 'projectPhaseId' in archived) {
+    filter = 'trashed_at IS NULL AND project_phase_id = ?';
+    args.push(archived.projectPhaseId);
+  } else {
+    filter = 'trashed_at IS NULL AND archived = ? AND project_phase_id IS NULL';
+    args.push(archived ? 1 : 0);
+  }
   const rows = await database.getAllAsync<NoteRow>(
     `SELECT uuid, title, substr(body, 1, ?) AS body, pinned, archived,
       created_at, updated_at, deleted_at, kind, '[]' AS items_json, background, label_id, trashed_at,
       (SELECT json_group_object(key, value) FROM json_each(notes.format_json)
-        WHERE key IN ('title', 'body') OR (key GLOB 'paragraph:[0-9]*' AND CAST(substr(key, 11) AS INTEGER) < ?)) AS format_json FROM notes
+        WHERE key IN ('title', 'body') OR (key GLOB 'paragraph:[0-9]*' AND CAST(substr(key, 11) AS INTEGER) < ?)) AS format_json,
+      workspace, project_phase_id, project_default FROM notes
       WHERE deleted_at IS NULL AND ${filter}
       AND (title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')
       ORDER BY pinned DESC, position ASC, updated_at DESC, uuid ASC LIMIT ? OFFSET ?`,
@@ -85,15 +105,16 @@ export async function createNote(input: NoteInput, db?: SQLiteDatabase): Promise
   const now = new Date().toISOString();
   // SQLite generates a random UUID v4 locally, with no native crypto dependency.
   const row = await database.getFirstAsync<{ uuid: string }>(
-    `INSERT INTO notes (uuid, title, body, created_at, updated_at, kind, items_json, background, label_id, format_json, position)
+    `INSERT INTO notes (uuid, title, body, created_at, updated_at, kind, items_json, background, label_id, format_json, position, workspace, project_phase_id, project_default)
       VALUES (
         lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' ||
         substr(lower(hex(randomblob(2))), 2) || '-' ||
-        substr('89ab', (random() & 3) + 1, 1) || substr(lower(hex(randomblob(2))), 2) ||
+        substr('89ab', (abs(random()) & 3) + 1, 1) || substr(lower(hex(randomblob(2))), 2) ||
          '-' || lower(hex(randomblob(6))), ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        (SELECT COALESCE(MIN(position), 0) - 1 FROM notes)
+        (SELECT COALESCE(MIN(position), 0) - 1 FROM notes), ?, ?, ?
       ) RETURNING uuid`, input.title, noteBody(input), now, now, input.kind ?? 'text',
      JSON.stringify(input.items ?? []), input.background ?? 'default', input.labelId ?? null, JSON.stringify(input.formats ?? {}),
+     input.workspace ?? 'personal', input.projectPhaseId ?? null, input.projectDefault ? 1 : 0,
   );
   if (!row) throw new Error('The note could not be saved.');
   return row.uuid;
@@ -107,10 +128,11 @@ export async function updateNote(uuid: string, input: NoteInput, db?: SQLiteData
   const sharing = await database.getFirstAsync<{ shared_style_sync: number }>('SELECT shared_style_sync FROM notes WHERE uuid = ?', uuid);
   if (sharing?.shared_style_sync) buildSharedStyle(input);
   const result = await database.runAsync(
-    `UPDATE notes SET title = ?, body = ?, updated_at = ?, kind = ?, items_json = ?, background = ?, label_id = ?, format_json = ?
+    `UPDATE notes SET title = ?, body = ?, updated_at = ?, kind = ?, items_json = ?, background = ?, label_id = ?, format_json = ?, workspace = COALESCE(?, workspace)
       WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL`,
     input.title, noteBody(input), new Date().toISOString(), input.kind ?? 'text',
-    JSON.stringify(input.items ?? []), input.background ?? 'default', input.labelId ?? null, JSON.stringify(input.formats ?? {}), uuid,
+    JSON.stringify(input.items ?? []), input.background ?? 'default', input.labelId ?? null, JSON.stringify(input.formats ?? {}),
+    input.workspace ?? null, uuid,
   );
   if (result.changes !== 1) throw new Error('The note no longer exists.');
 }
@@ -151,7 +173,9 @@ export async function saveNoteDraft(input: NoteInput, base: Note | null): Promis
     // Keep the *editor's* field values as the baseline. Unseen remote changes
     // must not be interpreted as local edits on the next autosave.
     return { ...saved, title: input.title, body: noteBody(input), kind: input.kind ?? 'text',
-      background: input.background ?? 'default', items: input.items ?? [], formats: input.formats ?? {} };
+      background: input.background ?? 'default', items: input.items ?? [], formats: input.formats ?? {},
+      workspace: input.workspace ?? saved.workspace ?? 'personal', projectPhaseId: input.projectPhaseId ?? saved.projectPhaseId ?? null,
+      projectDefault: input.projectDefault ?? saved.projectDefault ?? false };
   });
 }
 
@@ -211,6 +235,20 @@ export async function setNoteTrashed(uuid: string, trashed: boolean, db?: SQLite
   if (!db) return localWrite((database) => setNoteTrashed(uuid, trashed, database));
   const result = await db.runAsync('UPDATE notes SET trashed_at = ? WHERE uuid = ? AND deleted_at IS NULL',
     trashed ? new Date().toISOString() : null, uuid);
+  if (result.changes !== 1) throw new Error('The note no longer exists.');
+}
+
+export async function setNoteWorkspace(uuid: string, workspace: 'personal' | 'work', db?: SQLiteDatabase): Promise<void> {
+  if (!db) return localWrite((database) => setNoteWorkspace(uuid, workspace, database));
+  const result = await db.runAsync('UPDATE notes SET workspace = ?, updated_at = ? WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL',
+    workspace, new Date().toISOString(), uuid);
+  if (result.changes !== 1) throw new Error('The note no longer exists.');
+}
+
+export async function moveNoteToPhase(uuid: string, projectPhaseId: string, db?: SQLiteDatabase): Promise<void> {
+  if (!db) return localWrite((database) => moveNoteToPhase(uuid, projectPhaseId, database));
+  const result = await db.runAsync('UPDATE notes SET project_phase_id = ?, workspace = "work", updated_at = ? WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL',
+    projectPhaseId, new Date().toISOString(), uuid);
   if (result.changes !== 1) throw new Error('The note no longer exists.');
 }
 

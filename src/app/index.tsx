@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, LayoutAnimation, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { AppState, LayoutAnimation, Platform, Pressable, StyleSheet, View, useWindowDimensions, type ViewStyle } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router, useNavigation } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { ActivityIndicator, Appbar, Button, Dialog, Portal, Searchbar, Text, TextInput } from 'react-native-paper';
+import { ActivityIndicator, Appbar, Button, Card, Dialog, List, Portal, Searchbar, SegmentedButtons, Text, TextInput } from 'react-native-paper';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NoteCard } from '../components/note-card';
+import { ProjectView } from '../components/project-view';
 import { NavigationDrawer, type NoteSection } from '../components/navigation-drawer';
 import { useNoteDropPreview } from '../components/use-note-drop-preview';
 import { useReducedMotion } from '../components/use-reduced-motion';
 import { eraseTrashedNote, getNotes, moveNote, purgeExpiredTrash, setNoteFlag, setNoteTrashed } from '../database/notes';
 import { createLabel, getLabels } from '../database/labels';
-import { NOTE_LIMITS, type Label, type NotePreview } from '../models/note';
+import { archiveProject, createProject, eraseProject, getArchivedProjects, getProjects, getTrashedProjects, setProjectParent, trashProject } from '../database/projects';
+import type { Project } from '../models/project';
+import { NOTE_LIMITS, type Label, type NotePreview, type Workspace } from '../models/note';
 import { useAppTheme } from '../theme';
 import { planNoteMove } from '../services/note-order';
 import { getNoteGridLayout } from '../services/note-grid';
@@ -21,6 +24,7 @@ import { AddNoteActions } from '../components/add-note-actions';
 import { AccountMenu } from '../components/account-menu';
 import { useLanguage } from '../theme/language';
 import { hostedWeb } from '../cloud/seed-login';
+import { usePreferences } from '../theme/preferences';
 
 export default function NotesScreen() {
   const theme = useAppTheme();
@@ -29,22 +33,36 @@ export default function NotesScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const overlayDrawer = Platform.OS === 'android' && width < 600;
+  // Wide windows keep the workspace switch beside search; compact ones stack it below.
+  const wide = width >= 600;
   const cloud = useCloud();
+  const { preferences } = usePreferences();
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState(false);
   const [adding, setAdding] = useState(false);
   const moving = useRef(false);
   const [search, setSearch] = useState('');
   const [section, setSection] = useState<NoteSection>('notes');
+  const [workspaceChoice, setWorkspaceChoice] = useState<Workspace | null>(null);
+  const workspace = workspaceChoice ?? preferences.defaultWorkspace;
+  const setWorkspace = setWorkspaceChoice;
   const [labels, setLabels] = useState<Label[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [archivedProjects, setArchivedProjects] = useState<Project[]>([]);
+  const [trashedProjects, setTrashedProjects] = useState<Project[]>([]);
   const [addingLabel, setAddingLabel] = useState(false);
   const [labelName, setLabelName] = useState('');
   const [labelColor, setLabelColor] = useState('#638645');
   const [labelError, setLabelError] = useState('');
   const [savingLabel, setSavingLabel] = useState(false);
+  const [addingProject, setAddingProject] = useState(false);
+  const [projectName, setProjectName] = useState('');
+  const [projectError, setProjectError] = useState('');
   const [erase, setErase] = useState<string | null>(null);
+  const [projectToErase, setProjectToErase] = useState<Project | null>(null);
   const labelId = section.startsWith('label:') ? section.slice(6) : null;
-  const filter = useMemo(() => labelId ? { labelId } : section === 'trash' ? 'trash' : section === 'archive', [labelId, section]);
+  const projectId = section.startsWith('project:') ? section.slice(8) : null;
+  const filter = useMemo(() => labelId ? { labelId } : section === 'trash' ? 'trash' : section === 'archive' ? true : { workspace }, [labelId, section, workspace]);
   const canMove = section === 'notes' || section === 'archive';
   const [notes, setNotes] = useState<NotePreview[]>([]);
   const { gridRef, register, hover, layoutChanged, cancel, release, preview, dragging, dragId } = useNoteDropPreview(notes);
@@ -81,13 +99,22 @@ export default function NotesScreen() {
     });
   }, [filter, search]);
 
+  const refreshMeta = useCallback(() => Promise.all([
+    getLabels(), getProjects(), getArchivedProjects(), getTrashedProjects(),
+  ]).then(([nextLabels, nextProjects, nextArchived, nextTrashed]) => {
+    setLabels(nextLabels);
+    setProjects(nextProjects);
+    setArchivedProjects(nextArchived);
+    setTrashedProjects(nextTrashed);
+  }), []);
+
   useEffect(() => {
     const purge = () => { void purgeExpiredTrash().catch(() => setError('Could not clear expired trash.')); };
     purge();
     const listener = AppState.addEventListener('change', (state) => { if (state === 'active') purge(); });
-    void getLabels().then(setLabels).catch(() => setError('Could not load labels.'));
+    void refreshMeta().catch(() => setError('Could not load labels or projects.'));
     return () => listener.remove();
-  }, []);
+  }, [refreshMeta]);
 
   // The feed also mounts underneath a directly opened web editor.
   useEffect(() => {
@@ -97,8 +124,9 @@ export default function NotesScreen() {
   }, [navigation, refresh]);
 
   useEffect(() => onNotesChanged((source) => {
+    void refreshMeta().catch(() => undefined);
     if (source === 'cloud') void refresh();
-  }), [refresh]);
+  }), [refresh, refreshMeta]);
 
   const loadMore = async () => {
     if (!hasMore || loading || paging.current || moving.current) return;
@@ -160,8 +188,20 @@ export default function NotesScreen() {
     try { await setNoteTrashed(uuid, operation === 'trash'); await refresh(); }
     catch { setError('Could not update trash. Try again.'); }
   }, [refresh]);
-  const drawer = <NavigationDrawer visible={menu} overlay={overlayDrawer} section={section} labels={labels} onClose={() => setMenu(false)}
+
+  const openProject = useCallback((id: string) => {
+    setSection(`project:${id}`);
+    if (overlayDrawer) setMenu(false);
+  }, [overlayDrawer]);
+  const restoreProject = useCallback((id: string) => {
+    void archiveProject(id, false).then(refreshMeta).catch(() => setError('Could not restore the project. Try again.'));
+  }, [refreshMeta]);
+  const deleteProject = useCallback((project: Project) => setProjectToErase(project), []);
+  const drawer = <NavigationDrawer visible={menu} overlay={overlayDrawer} section={section} labels={labels} projects={projects} onClose={() => setMenu(false)}
     onAddLabel={() => { setLabelName(''); setLabelError(''); setAddingLabel(true); }}
+    onAddProject={() => { setProjectName(''); setProjectError(''); setAddingProject(true); }}
+    onOpenProject={openProject}
+    onReparentProject={(id, parentId) => { void setProjectParent(id, parentId).then(refreshMeta).catch((e) => setError(e instanceof Error ? e.message : 'Could not move project.')); }}
     onSelect={(destination) => {
       if (destination === 'settings') { setMenu(false); router.push('/settings'); }
       else { setSection(destination); if (overlayDrawer) setMenu(false); }
@@ -181,15 +221,31 @@ export default function NotesScreen() {
          <Appbar.Action icon="menu" accessibilityLabel={menu ? t('closeMenu') : t('openMenu')}
           accessibilityState={{ expanded: menu }} onPress={() => { setAdding(false); setMenu(!menu); }} />
           <Searchbar placeholder={t('search')} accessibilityLabel={t('search')} value={query} onChangeText={setQuery}
-           style={{ flex: 1, height: 48 }} inputStyle={{ minHeight: 48 }} icon="magnify" />
+            style={{ flex: 1, height: 48, backgroundColor: 'transparent' }} inputStyle={{ minHeight: 48 }}
+            icon="magnify" elevation={0} />
+          {section === 'notes' && wide && <SegmentedButtons value={workspace} onValueChange={(v) => setWorkspace(v as Workspace)}
+            density="small" style={{ marginHorizontal: theme.spacing[3] }}
+            buttons={[
+              { value: 'personal', label: t('personal') },
+              { value: 'work', label: t('work') },
+            ]} />}
           <AccountMenu />
       </Appbar.Header>
-      <View style={{ padding: theme.spacing[4], gap: theme.spacing[3] }}>
+      {projectId ? <ProjectView projectId={projectId} search={search} onClose={() => setSection('notes')} onChanged={refreshMeta} /> : <>
+      <View style={{ paddingHorizontal: theme.spacing[4], paddingBottom: theme.spacing[3], gap: theme.spacing[3] }}>
           {hostedWeb() && cloud.signedIn && <Text variant="labelSmall" accessibilityLiveRegion="polite">
             {t(cloud.error ? 'syncError' : cloud.busy || !cloud.lastSyncedAt ? 'syncing' : 'synced')}{cloud.error ? ` · ${cloud.error}` : ''}
           </Text>}
           {cloud.client.canShare && section === 'notes' && <Button icon="account-multiple-outline"
             style={{ alignSelf: 'flex-start' }} onPress={() => router.push('./shared')}>{t('shared')}</Button>}
+          {section === 'notes' && !wide && <View style={{ alignSelf: 'flex-start', paddingVertical: theme.spacing[1] }}>
+            <SegmentedButtons value={workspace} onValueChange={(v) => setWorkspace(v as Workspace)}
+              density="small"
+              buttons={[
+                { value: 'personal', label: t('personal') },
+                { value: 'work', label: t('work') },
+              ]} />
+          </View>}
           {section === 'archive' && <Text variant="titleMedium">{t('archive')}</Text>}
          {section === 'trash' && <Text variant="titleMedium">Trash · Notes are deleted after 30 days</Text>}
          {labelId && <Text variant="titleMedium">{labels.find((label) => label.id === labelId)?.name}</Text>}
@@ -198,6 +254,25 @@ export default function NotesScreen() {
           <Button onPress={() => void refresh()}>Retry</Button>
         </View>}
       </View>
+      {(section === 'archive' && archivedProjects.some((project) => !project.parentId)) && <View style={{ paddingHorizontal: theme.spacing[4], paddingBottom: theme.spacing[2], gap: theme.spacing[2] }}>
+        {archivedProjects.filter((project) => !project.parentId).map((project) => <Card key={project.id} mode="outlined"
+          onPress={() => openProject(project.id)} accessibilityLabel={`Archived project ${project.name}`}>
+          <Card.Title title={project.name || 'Untitled project'} titleVariant="titleMedium"
+            subtitle="Archived project" left={(props) => <List.Icon {...props} icon="folder-outline" />}
+            right={() => <Button compact onPress={() => restoreProject(project.id)}>Unarchive</Button>} />
+        </Card>)}
+      </View>}
+      {(section === 'trash' && trashedProjects.some((project) => !project.parentId)) && <View style={{ paddingHorizontal: theme.spacing[4], paddingBottom: theme.spacing[2], gap: theme.spacing[2] }}>
+        {trashedProjects.filter((project) => !project.parentId).map((project) => <Card key={project.id} mode="outlined"
+          accessibilityLabel={`Deleted project ${project.name}`}>
+          <Card.Title title={project.name || 'Untitled project'} titleVariant="titleMedium"
+            subtitle="Project · deleted" left={(props) => <List.Icon {...props} icon="folder-outline" />}
+            right={() => <View style={{ flexDirection: 'row' }}>
+              <Button compact onPress={() => { void trashProject(project.id, false).then(refreshMeta).catch(() => setError('Could not restore the project.')); }}>Restore</Button>
+              <Button compact textColor={theme.colors.error} onPress={() => deleteProject(project)}>Delete</Button>
+            </View>} />
+        </Card>)}
+      </View>}
       <View ref={gridRef} style={styles.grid} onLayout={(event) => {
         setGridWidth(event.nativeEvent.layout.width);
         layoutChanged();
@@ -231,9 +306,10 @@ export default function NotesScreen() {
        {section !== 'trash' && <View style={{ position: 'absolute', right: theme.spacing[4] + insets.right, bottom: theme.spacing[4] + insets.bottom }}>
          <AddNoteActions expanded={adding} onToggle={() => setAdding(!adding)} onAdd={(kind) => {
            setAdding(false);
-           router.push({ pathname: '/note', params: { kind, ...(labelId ? { labelId } : {}) } });
+           router.push({ pathname: '/note', params: { kind, workspace, ...(labelId ? { labelId } : {}) } });
          }} />
        </View>}
+       </>}
        </View>
        {overlayDrawer && menu && <Pressable accessibilityLabel="Close navigation menu" accessibilityRole="button"
          onPress={() => setMenu(false)} style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.backdrop, zIndex: 1 }]} />}
@@ -270,6 +346,32 @@ export default function NotesScreen() {
                try { await eraseTrashedNote(erase); await refresh(); }
                catch { setError('Could not delete the note. Try again.'); }
              }}>Delete permanently</Button>
+           </Dialog.Actions>
+         </Dialog>
+         <Dialog visible={projectToErase !== null} onDismiss={() => setProjectToErase(null)}>
+           <Dialog.Title>Delete project permanently?</Dialog.Title>
+           <Dialog.Content><Text>This also permanently deletes its phases, requirements and notes. You can’t restore it after deleting.</Text></Dialog.Content>
+           <Dialog.Actions>
+             <Button onPress={() => setProjectToErase(null)}>Cancel</Button>
+             <Button onPress={() => {
+               const project = projectToErase;
+               setProjectToErase(null);
+               if (project) void eraseProject(project.id).then(refreshMeta).catch(() => setError('Could not delete the project. Try again.'));
+             }}>Delete permanently</Button>
+           </Dialog.Actions>
+         </Dialog>
+         <Dialog visible={addingProject} onDismiss={() => setAddingProject(false)}>
+           <Dialog.Title>New project</Dialog.Title>
+           <Dialog.Content>
+             <TextInput label="Name" value={projectName} onChangeText={setProjectName} maxLength={120} />
+             {!!projectError && <Text accessibilityLiveRegion="polite">{projectError}</Text>}
+           </Dialog.Content>
+           <Dialog.Actions>
+             <Button onPress={() => setAddingProject(false)}>Cancel</Button>
+             <Button onPress={async () => {
+               try { const id = await createProject(projectName); await refreshMeta(); setAddingProject(false); if (overlayDrawer) setMenu(false); setSection(`project:${id}`); }
+               catch (e) { setProjectError(e instanceof Error ? e.message : 'Could not create project.'); }
+             }}>Create</Button>
            </Dialog.Actions>
          </Dialog>
        </Portal>

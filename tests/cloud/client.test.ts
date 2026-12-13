@@ -2,6 +2,7 @@ import { SeedCloudClient } from '../../src/cloud/client';
 import { cloudRequest, CloudHttpError, CloudResponseLimitError } from '../../src/cloud/transport';
 import { readCustomSession, readRefreshToken, removeRefreshToken, storeCustomSession, storeRefreshToken } from '../../src/cloud/session-storage';
 import { applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, hasPendingNotes, setCloudEnabled } from '../../src/database/cloud-sync';
+import { prepareSeedUsageReport } from '../../src/cloud/usage';
 import type { SyncNote } from '../../src/cloud/sync-model';
 
 jest.mock('../../src/cloud/transport', () => ({
@@ -15,6 +16,9 @@ jest.mock('../../src/cloud/transport', () => ({
 jest.mock('../../src/cloud/session-storage', () => ({
   readRefreshToken: jest.fn(), removeRefreshToken: jest.fn(), storeRefreshToken: jest.fn(),
   readCustomSession: jest.fn(), removeCustomSession: jest.fn(), storeCustomSession: jest.fn(),
+}));
+jest.mock('../../src/cloud/usage', () => ({
+  prepareSeedUsageReport: jest.fn().mockResolvedValue(null),
 }));
 jest.mock('../../src/database/cloud-sync', () => ({
   applyRemotePage: jest.fn(), bindCloudOwner: jest.fn(), getBoundOrigin: jest.fn(), getCloudState: jest.fn(), getPendingNotes: jest.fn(), setCloudEnabled: jest.fn(),
@@ -46,6 +50,7 @@ beforeEach(() => {
     if (path.endsWith('pomelo_profile')) return { username: 'Citrus', picture: null };
     if (path.endsWith('pomelo_sync_push')) return [{ accepted: true, uuid: note.uuid, revision: 1 }];
     if (path.endsWith('pomelo_sync_pull')) return { records: [], cursor: 0, more: false };
+    if (path.endsWith('seed_report_app_usage')) return null;
     if (path.startsWith('/auth/v1/logout')) return null;
     throw new Error(`Unexpected path: ${path}`);
   });
@@ -62,6 +67,18 @@ it('binds the notebook and securely stores only the refresh credential', async (
   expect(storeRefreshToken).toHaveBeenCalledWith('test-refresh');
   expect(setCloudEnabled).toHaveBeenCalledWith(true);
   expect(client.getSnapshot()).toMatchObject({ signedIn: true, username: 'Citrus', busy: false, error: '' });
+});
+it('reports the sign-in connection and aggregate notebook size to Seed Cloud', async () => {
+  jest.mocked(prepareSeedUsageReport).mockResolvedValueOnce({
+    p_app_slug: 'pomelo', p_record_count: 3, p_byte_count: 512, p_device_name: 'Pomelo (web)',
+  });
+  await client.signIn('user@example.test', 'secret', true);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(prepareSeedUsageReport).toHaveBeenCalledWith(true);
+  const report = http.mock.calls.find(([path]) => path === '/rest/v1/rpc/seed_report_app_usage');
+  expect(report?.[1]).toEqual({
+    p_app_slug: 'pomelo', p_record_count: 3, p_byte_count: 512, p_device_name: 'Pomelo (web)',
+  });
 });
 it('leaves pending records untouched when push fails', async () => {
   jest.mocked(getPendingNotes).mockResolvedValue([pending]);
@@ -173,6 +190,7 @@ it('binds custom sign-in to the given origin and stores no Seed Cloud session', 
   expect(storeRefreshToken).not.toHaveBeenCalled();
   expect(http.mock.calls.every((call) => call[5] === custom || call[5]?.origin === custom.origin)).toBe(true);
   expect(http.mock.calls.some(([path]) => path.endsWith('pomelo_profile'))).toBe(false);
+  expect(prepareSeedUsageReport).not.toHaveBeenCalled();
 });
 it('does not send credentials to a different server after binding or restoring', async () => {
   jest.mocked(getBoundOrigin).mockResolvedValue('https://original.example.test');

@@ -1,8 +1,11 @@
 # Pomelo
 
-Pomelo is SeedWorks Lab's private, minimal, local-first notetaking app. Think
-Google Keep's low-friction notes, without Google services, tracking or an account
-requirement. Future playful features must not compromise speed or privacy.
+Pomelo is SeedWorks Lab's private, minimal, local-first notes and checklists app.
+Think Google Keep's low-friction capture, without Google services, third-party
+tracking or a compulsory account. Optional SeedWorks sync connects notes across
+devices; the rest of the family's account, privacy and usage-reporting
+conventions apply only after sign-in. Future playful features must not
+compromise speed or privacy.
 
 ## Version 0.1.0
 
@@ -38,6 +41,15 @@ Cross-app import/export, reminders, note attachments and encryption are not impl
 Seed Cloud uses the shared Seed account and an isolated `pomelo` schema in the
 central Supabase project. Users must explicitly enable cloud access. Shared Auth
 does not authorize sharing data with other apps.
+
+Signing in to a Seed account follows the same account convention as Coconut and
+Banana: Pomelo records the connection and the aggregate size of the local
+notebook in the SeedWorks account portal. The report contains the app slug,
+platform-specific device label (`Pomelo (android)` or `Pomelo (web)`), non-deleted
+note count, serialized UTF-8 byte count and the report time. It never contains note
+text, titles, labels, images, search terms or credentials. It is sent immediately
+after sign-in and at most once a day while signed in. Custom Supabase servers do
+not receive it because they do not host the SeedWorks account registry.
 
 The sync client uses secure native session storage, a durable local journal,
 tombstones, bounded incremental pages/retries and three-way merging with conflict

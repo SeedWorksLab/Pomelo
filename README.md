@@ -2,8 +2,8 @@
 
 # Pomelo
 
-Private, local-first notes from **SeedWorks Lab**. A minimal, Google-free
-alternative to Keep, with room for future playful features.
+Private, local-first notes and checklists from **SeedWorks Lab**. A minimal,
+Google-free alternative to Keep, with room for future playful features.
 
 Android downloads: [GitHub Releases](https://github.com/SeedWorksLab/Pomelo/releases).
 The [Pomelo download page on SeedWorks](https://seedworkslab.de/apps/pomelo/#downloads)
@@ -43,11 +43,15 @@ Optional Seed Cloud sign-in/sync and sidebar profiles are implemented on the
 client, pending backend deployment and release verification. See
 [setup and merge behavior](docs/seed-cloud.md) and the
 [backend SQL handoff](release-plans/seed-cloud-backend.md).
-Cross-app exchange and sharing are not implemented. No analytics, arbitrary
-remote assets or Google APIs. Settings supports optional [custom Supabase
-sync](docs/seed-cloud.md#set-up-your-own-supabase-instance), GitHub release notes,
-and [in-app updates](docs/android-updates.md) in official production-signed
-Android builds. See the [privacy policy](docs/privacy.md) for what is sent.
+Cross-app exchange and sharing are not implemented. A signed-in Seed account
+records the connection and aggregate notebook size in the SeedWorks account
+portal, as Coconut and Banana do; note content is never part of that report.
+Custom Supabase servers never receive it. There is no third-party analytics,
+arbitrary remote asset loading or Google API use. Settings supports optional
+[custom Supabase sync](docs/seed-cloud.md#set-up-your-own-supabase-instance),
+GitHub release notes, and [in-app updates](docs/android-updates.md) in official
+production-signed Android builds. See the [privacy policy](docs/privacy.md) for
+what is sent.
 SQLite is not encrypted by Pomelo; this is an early foundation, not a production
 security guarantee or a backup system.
 
@@ -83,8 +87,9 @@ notes under `build/releases/`. Review the draft before publishing.
 
 The universal APK supports manual sideloading and builds SQLite from source for
 the included Android architectures. Unconfigured builds use Expo’s debug
-signing key; [configure production signing](docs/android-updates.md#release-maintainer-setup)
-for official builds that support automatic updates. Release builds use the SeedWorks R8 minification, resource
+signing key and can only update other builds signed with that same key.
+[Configure production signing](docs/android-updates.md#release-maintainer-setup)
+for official builds that support in-app updates. Release builds use the SeedWorks R8 minification, resource
 shrinking and compressed native-library settings, persisted through Expo prebuild
 by `plugins/with-small-apks.js`. They produce one universal APK (no ABI splits);
 the release workflow rejects APKs of 100 MB (100,000,000 bytes) or larger.

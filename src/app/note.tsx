@@ -32,10 +32,10 @@ function closeEditor() {
 }
 
 export default function NoteScreen() {
-  const { uuid, kind: requestedKind, labelId, shared } = useLocalSearchParams<{ uuid?: string; kind?: string; labelId?: string; shared?: string }>();
+  const { uuid, kind: requestedKind, labelId, shared, workspace, projectPhaseId } = useLocalSearchParams<{ uuid?: string; kind?: string; labelId?: string; shared?: string; workspace?: string; projectPhaseId?: string }>();
   if (shared) return <SharedEditorLoader key={shared} id={shared} />;
   return <EditorLoader key={uuid ?? requestedKind ?? 'new'} uuid={uuid} labelId={labelId}
-    kind={requestedKind === 'checklist' ? 'checklist' : 'text'} />;
+    kind={requestedKind === 'checklist' ? 'checklist' : 'text'} workspace={workspace === 'work' ? 'work' : 'personal'} projectPhaseId={projectPhaseId} />;
 }
 
 function SharedEditorLoader({ id }: { id: string }) {
@@ -56,7 +56,7 @@ function SharedEditorLoader({ id }: { id: string }) {
   return <NoteEditor note={asEditorNote(record.record.note)} newKind={record.record.note.kind} shared={{ id, initial: record }} />;
 }
 
-function EditorLoader({ uuid, kind, labelId }: { uuid?: string; kind: Note['kind']; labelId?: string }) {
+function EditorLoader({ uuid, kind, labelId, workspace, projectPhaseId }: { uuid?: string; kind: Note['kind']; labelId?: string; workspace: 'personal' | 'work'; projectPhaseId?: string }) {
   const [note, setNote] = useState<Note | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -72,11 +72,11 @@ function EditorLoader({ uuid, kind, labelId }: { uuid?: string; kind: Note['kind
     {failed ? <Text accessibilityLiveRegion="polite">Could not open this note. Go back and try again.</Text>
       : <ActivityIndicator accessibilityLabel="Opening note" />}
   </NoteEditorFrame>;
-  return <NoteEditor note={note} newKind={kind} initialLabelId={labelId} />;
+  return <NoteEditor note={note} newKind={kind} initialLabelId={labelId} initialWorkspace={workspace} projectPhaseId={projectPhaseId} />;
 }
 
-function NoteEditor({ note, newKind, initialLabelId, shared }: {
-  note: Note | null; newKind: Note['kind']; initialLabelId?: string; shared?: { id: string; initial: SharedNote };
+function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPhaseId, shared }: {
+  note: Note | null; newKind: Note['kind']; initialLabelId?: string; initialWorkspace?: 'personal' | 'work'; projectPhaseId?: string; shared?: { id: string; initial: SharedNote };
 }) {
   const theme = useAppTheme();
   const { t } = useLanguage();
@@ -87,6 +87,9 @@ function NoteEditor({ note, newKind, initialLabelId, shared }: {
     title: note?.title ?? '', body: note?.kind === 'text' ? note.body : '',
      items: note?.items ?? [], kind: note?.kind ?? newKind, background: note?.background ?? 'default',
     labelId: note?.labelId ?? initialLabelId ?? null, formats: note?.formats ?? {},
+    workspace: note?.workspace ?? initialWorkspace ?? 'personal',
+    projectPhaseId: note?.projectPhaseId ?? projectPhaseId ?? null,
+    projectDefault: note?.projectDefault ?? false,
   }));
   const [isPinned, setIsPinned] = useState(note?.pinned ?? false);
   const [isArchived, setIsArchived] = useState(note?.archived ?? false);
@@ -147,9 +150,10 @@ function NoteEditor({ note, newKind, initialLabelId, shared }: {
         if (!autosave.replaceBase(current)) return;
         sharedSession.replace(next.record);
         const fields = { title: current.title, body: current.kind === 'text' ? current.body : '', kind: current.kind,
-          items: current.items, background: current.background, formats: current.formats ?? {}, labelId: null };
-        latest.current = fields;
-        setDraft(fields);
+          items: current.items, background: current.background, formats: current.formats ?? {}, labelId: null,
+          workspace: current.workspace ?? 'personal', projectPhaseId: current.projectPhaseId ?? null, projectDefault: current.projectDefault ?? false };
+        latest.current = fields as Required<NoteInput>;
+        setDraft(fields as Required<NoteInput>);
       } catch { if (live) setShareUnavailable(true); }
       finally { polling = false; }
     }, 5000);
@@ -164,9 +168,10 @@ function NoteEditor({ note, newKind, initialLabelId, shared }: {
       void getNote(ownedId).then((current) => {
         if (!live || !current || !autosave.replaceBase(current)) return;
         const fields = { title: current.title, body: current.kind === 'text' ? current.body : '', kind: current.kind,
-          items: current.items, background: current.background, formats: current.formats ?? {}, labelId: current.labelId ?? null };
-        latest.current = fields;
-        setDraft(fields);
+          items: current.items, background: current.background, formats: current.formats ?? {}, labelId: current.labelId ?? null,
+          workspace: current.workspace ?? 'personal', projectPhaseId: current.projectPhaseId ?? null, projectDefault: current.projectDefault ?? false };
+        latest.current = fields as Required<NoteInput>;
+        setDraft(fields as Required<NoteInput>);
       }).catch(() => undefined);
     });
     return () => { live = false; off(); };
@@ -255,28 +260,30 @@ function NoteEditor({ note, newKind, initialLabelId, shared }: {
     const dragging = index >= dragStart && index < dragEnd;
     return <Animated.View key={item.id}
     onLayout={({ nativeEvent: { layout } }) => itemLayouts.current.set(item.id, layout)}
-    style={[styles.row, { paddingLeft: item.indented ? theme.spacing[2] : 0 },
+    style={[styles.row,
       dragging && { zIndex: 2, backgroundColor: surface, transform: dragOffset.getTranslateTransform() }]}>
-    <ChecklistDragHandle disabled={disabled} color={hint}
+    <ChecklistDragHandle disabled={disabled} color={hint} indented={!!item.indented}
       offset={dragOffset} onStart={() => setDragItem(item.id)} onEnd={(delta) => {
         setDragItem(null);
-         if (Math.abs(delta.x) >= 24 && Math.abs(delta.x) > Math.abs(delta.y)) {
-           setItems((previous) => changeIndent(previous, item.id, delta.x > 0));
-           return;
-         }
-         const index = section.findIndex((entry) => entry.id === item.id);
+        const horizontal = Math.abs(delta.x) >= 24 && Math.abs(delta.x) > Math.abs(delta.y) * 1.2;
+        if (horizontal) {
+          if (delta.x > 0 && !item.indented) setItems((previous) => changeIndent(previous, item.id, true));
+          if (delta.x < 0 && item.indented) setItems((previous) => changeIndent(previous, item.id, false));
+          return;
+        }
+        const index = section.findIndex((entry) => entry.id === item.id);
         const start = itemLayouts.current.get(item.id);
-         if (!start || !delta.y || index < 0) return;
-         const y = start.y + start.height / 2 + delta.y;
+        if (!start || index < 0 || Math.abs(delta.y) < 8) return;
+        const y = start.y + start.height / 2 + delta.y;
         let closest = index;
-         let distance = Math.abs(delta.y);
-         section.forEach((entry, target) => {
+        let distance = Math.abs(delta.y);
+        section.forEach((entry, target) => {
           const layout = itemLayouts.current.get(entry.id);
           if (!layout) return;
           const gap = Math.abs(y - layout.y - layout.height / 2);
           if (gap < distance) { distance = gap; closest = target; }
         });
-         if (closest !== index) setItems((previous) => moveChecklistGroup(previous, item.id, section[closest].id));
+        if (closest !== index) setItems((previous) => moveChecklistGroup(previous, item.id, section[closest].id));
       }} />
     <Checkbox.Android status={item.done ? 'checked' : 'unchecked'} disabled={disabled} color={ink} uncheckedColor={hint}
       accessibilityLabel={`${item.done ? 'Uncheck' : 'Check'} ${item.text || 'empty item'}`}
@@ -377,19 +384,19 @@ function NoteEditor({ note, newKind, initialLabelId, shared }: {
          {shared && status === 'error' && <Button onPress={() => { autosave.discardPending(); leave(); }}>Discard and close</Button>}
       </View>}
         <View style={[styles.row, { paddingHorizontal: theme.spacing[3], paddingBottom: theme.spacing[5], paddingTop: theme.spacing[2], gap: theme.spacing[1] }]}>
-          <IconButton icon="palette-outline" iconColor={ink} accessibilityLabel="Note background" accessibilityState={{ expanded: appearanceOpen }}
-            disabled={disabled} onPress={() => { setFormatOpen(false); setAppearanceOpen(!appearanceOpen); }} style={styles.roundIcon} />
-         <IconButton icon="format-text" iconColor={ink} accessibilityLabel="Text formatting" accessibilityState={{ expanded: formatOpen }}
+          <IconButton icon="palette-outline" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Note background" accessibilityState={{ expanded: appearanceOpen }}
+            disabled={disabled} onPress={() => { setFormatOpen(false); setAppearanceOpen(!appearanceOpen); }} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
+         <IconButton icon="format-text" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Text formatting" accessibilityState={{ expanded: formatOpen }}
            disabled={disabled} onPress={() => {
               setAppearanceOpen(false);
              setFormatOpen(!formatOpen);
-           }} style={styles.roundIcon} />
-          {!shared && <IconButton icon="label-outline" iconColor={ink} accessibilityLabel="Choose label" disabled={disabled} onPress={async () => {
+           }} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
+          {!shared && <IconButton icon="label-outline" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Choose label" disabled={disabled} onPress={async () => {
            try { setLabels(await getLabels()); setLabelsOpen(true); }
            catch { setError('Could not load labels. Try again.'); }
-          }} style={styles.roundIcon} />}
+          }} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />}
          <View style={styles.fill} />
-         {(autosave.uuid || kind === 'checklist') && <IconButton icon="dots-vertical" iconColor={ink} accessibilityLabel="More options" disabled={disabled} onPress={() => setMoreOpen(true)} style={styles.roundIcon} />}
+         {(autosave.uuid || kind === 'checklist') && <IconButton icon="dots-vertical" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="More options" disabled={disabled} onPress={() => setMoreOpen(true)} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />}
        </View>
         <Portal>
           {membersOpen && autosave.uuid && <CollaboratorsDialog uuid={autosave.uuid} onClose={() => setMembersOpen(false)} />}
@@ -449,6 +456,7 @@ function NoteEditor({ note, newKind, initialLabelId, shared }: {
             </Text>
             {kind === 'checklist' && <Button mode="text" icon="checkbox-marked-circle-outline" onPress={() => { setItems(uncheckAll); setMoreOpen(false); }}>Uncheck all items</Button>}
             {kind === 'checklist' && <Button mode="text" icon="delete-sweep-outline" onPress={() => { setAction('items'); setMoreOpen(false); }}>Delete checked items</Button>}
+            {!shared && !draft.projectPhaseId && <Button mode="text" icon="swap-horizontal" onPress={() => { edit({ workspace: draft.workspace === 'work' ? 'personal' : 'work' }); setMoreOpen(false); }}>{`${t('moveTo')} ${t(draft.workspace === 'work' ? 'personal' : 'work')}`}</Button>}
             {autosave.uuid && !shared && <Button mode="text" icon="delete-outline" onPress={() => { setAction('note'); setMoreOpen(false); }}>Delete note</Button>}
             <Button mode="text" icon="magnify" onPress={() => { setMoreOpen(false); setError('Search in note is not available yet.'); }}>Search in note</Button>
           </View>

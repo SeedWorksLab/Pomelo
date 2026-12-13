@@ -10,7 +10,7 @@ export function UpdateProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     const detach = updates.attach();
-    void updates.resume();
+    void updates.resume(true);
     const state = AppState.addEventListener('change', (value) => { if (value === 'active') void updates.resume(); });
     const interval = setInterval(() => { void updates.resume(); }, 15 * 60_000);
     return () => { detach(); state.remove(); clearInterval(interval); };

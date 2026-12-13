@@ -17,8 +17,11 @@ origin; the separate Custom Supabase option never uses Seed credentials. Rebuild
 
 Settings provides explicit upload consent and Seed email/password sign-in using
 the existing shared Seed Auth project. No third-party identity provider, account
-creation, password recovery, OAuth registration, usage reporting or sharing is
-implemented. Manage the account separately in the Seed account portal.
+creation, password recovery, OAuth registration or sharing is implemented.
+Manage the account separately in the Seed account portal. After official Seed
+Cloud sign-in, Pomelo reports the connection and aggregate notebook size through
+the shared `seed_report_app_usage` RPC. Custom Supabase servers never receive
+this report.
 
 ## Set up your own Supabase instance
 

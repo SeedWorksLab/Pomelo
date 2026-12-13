@@ -17,7 +17,8 @@ Only three RPCs are granted. Notes never carry an owner supplied by the caller.
 All revisions are allocated under a per-account row lock, so a cursor cannot
 skip a later-committing lower revision. Different accounts do not contend.
 Push uses compare-and-swap; identical retries are acknowledged without a write.
-Tombstones are retained indefinitely. No usage reporting is added.
+Tombstones are retained indefinitely. Usage reporting uses the shared
+`public.seed_report_app_usage` RPC; no Pomelo-specific usage table is added.
 
 ```sql
 begin;

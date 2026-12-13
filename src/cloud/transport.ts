@@ -24,6 +24,7 @@ export async function cloudRequest(
   try {
     const form = body instanceof URLSearchParams;
     const user = path === '/auth/v1/user';
+    const profile = path === '/rest/v1/rpc/seed_report_app_usage' ? 'public' : 'pomelo';
     const response = await expoFetch(url, {
       method: user ? 'GET' : 'POST', redirect: 'error', credentials: 'omit',
       signal: controller.signal,
@@ -32,7 +33,7 @@ export async function cloudRequest(
         'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json',
         'Cache-Control': 'no-store',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(path.startsWith('/rest/') ? { 'Content-Profile': 'pomelo', 'Accept-Profile': 'pomelo' } : {}),
+        ...(path.startsWith('/rest/') ? { 'Content-Profile': profile, 'Accept-Profile': profile } : {}),
       },
       body: user ? undefined : form ? body.toString() : JSON.stringify(body),
     });

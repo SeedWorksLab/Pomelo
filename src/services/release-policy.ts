@@ -1,15 +1,13 @@
 import { isRecord } from '../cloud/validation';
 
-export type ReleaseRepo = 'Pomelo' | 'Grape';
 export interface ReleaseEntry { tag: string; notes: string; preview: boolean }
-export interface ApkRelease { version: string; size: number; digest: string | null }
+export interface ApkRelease { version: string; size: number; digest: string | null; assetName: string }
 export const MAX_APK_BYTES = 100_000_000;
 const stable = /^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/;
+const apkName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.apk$/;
 
-export function releaseEndpoint(repo: ReleaseRepo, latest = false) {
-  if (repo !== 'Pomelo' && repo !== 'Grape') throw new Error('Unsupported release repository.');
-  if (latest && repo !== 'Pomelo') throw new Error('Only Pomelo can provide updates.');
-  return `https://api.github.com/repos/SeedWorksLab/${repo}/releases${latest ? '/latest' : '?per_page=10'}`;
+export function releaseEndpoint(latest = false) {
+  return `https://api.github.com/repos/SeedWorksLab/Pomelo/releases${latest ? '/latest' : '?per_page=10'}`;
 }
 
 export function parseReleaseNotes(value: unknown): ReleaseEntry[] {
@@ -28,12 +26,14 @@ export function findApkRelease(value: unknown, installed: string): ApkRelease | 
   const next = version.split('.').map(Number);
   const firstDifference = next.findIndex((part, i) => part !== current[i]);
   if (firstDifference < 0 || next[firstDifference] < current[firstDifference]) return null;
-  const path = `https://github.com/SeedWorksLab/Pomelo/releases/download/v${version}/pomelo-${version}.apk`;
-  const matches = value.assets.filter((asset: unknown) => isRecord(asset) && asset.name === `pomelo-${version}.apk`);
-  const asset: unknown = matches.length === 1 ? matches[0] : null;
-  if (!isRecord(asset) || asset.browser_download_url !== path || typeof asset.size !== 'number'
+  const apks = value.assets.filter((asset: unknown): asset is { name: string } & Record<string, unknown> =>
+    isRecord(asset) && typeof asset.name === 'string' && apkName.test(asset.name));
+  if (apks.length !== 1) return null;
+  const asset = apks[0];
+  const path = `https://github.com/SeedWorksLab/Pomelo/releases/download/v${version}/${asset.name}`;
+  if (asset.browser_download_url !== path || typeof asset.size !== 'number'
     || !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size >= MAX_APK_BYTES) return null;
   const digest = asset.digest;
   if (digest != null && (typeof digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(digest))) return null;
-  return { version, size: asset.size, digest: typeof digest === 'string' ? digest.slice(7) : null };
+  return { version, size: asset.size, digest: typeof digest === 'string' ? digest.slice(7) : null, assetName: asset.name };
 }

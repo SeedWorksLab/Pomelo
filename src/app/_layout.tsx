@@ -10,6 +10,7 @@ import { CloudProvider } from '../cloud/provider';
 import { UpdateProvider } from '../integrations/update-provider';
 import { LanguageProvider, useLanguage } from '../theme/language';
 import { HostedSessionGate, HostedStorageGate } from '../components/hosted-gates';
+import { UpdateNotice } from '../components/update-notice';
 
 export const unstable_settings = { anchor: 'index' };
 
@@ -38,7 +39,10 @@ function AppLayout() {
           contentStyle: { backgroundColor: Platform.OS === 'web' ? 'transparent' : theme.colors.surface },
         }} />
         <Stack.Screen name="settings" options={{ title: t('settings') }} />
-      </Stack></HostedSessionGate>
+
+      </Stack>
+      </HostedSessionGate>
+      <UpdateNotice />
     </PaperProvider>
   );
 }

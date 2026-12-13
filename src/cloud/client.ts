@@ -7,6 +7,7 @@ import type { PendingNote, RemoteNote } from './sync-model';
 import { parseCustomCloud, SEED_CLOUD_ORIGIN, type CustomCloud } from './network-policy';
 import { oauthClientId, verifyOAuthClaims } from './oauth-policy';
 import * as sessionStorage from './session-storage';
+import { prepareSeedUsageReport } from './usage';
 
 interface Session { accessToken: string; refreshToken: string; owner: string; expiresAt: number }
 export interface CloudStatus {
@@ -164,7 +165,11 @@ export class SeedCloudClient {
       if (oauth) sessionStorage.cacheOAuthAccess(oauth, next);
       this.update({ signedIn: true, owner: next.owner, username: custom ? new URL(origin).host : 'Seed account', message: 'Signed in. Syncing local notes…' });
       // Profile latency is independent of notebook size; never block note sync.
-      if (!custom) void this.loadProfile().catch(() => undefined);
+      if (!custom) {
+        void this.loadProfile().catch(() => undefined);
+        // Record this sign-in and the current aggregate notebook size once.
+        void this.reportUsage(true).catch(() => undefined);
+      }
     } catch (error) {
       if (!this.active(generation)) return;
       this.consent = false;
@@ -216,6 +221,14 @@ export class SeedCloudClient {
     const result = await this.authorized('/rest/v1/rpc/pomelo_collaborate', { p_action: action, p_data: data });
     if (!this.active(generation)) throw new Error('Cloud access stopped.');
     return result;
+  }
+  /** Sends only the aggregate notebook size and this platform’s connection label. */
+  private async reportUsage(force: boolean): Promise<void> {
+    if (!this.session || this.custom || !this.consent) return;
+    const generation = this.generation;
+    const report = await prepareSeedUsageReport(force);
+    if (!report || !this.active(generation)) return;
+    await this.authorized('/rest/v1/rpc/seed_report_app_usage', report);
   }
   private loadProfile(): Promise<void> {
     if (this.profileRunning) return this.profileRunning;
@@ -308,6 +321,8 @@ export class SeedCloudClient {
           if (this.again) continue;
           this.pushLimit = 16;
            if (allowed()) this.update({ lastSyncedAt: new Date().toISOString(), message: this.custom ? 'Synced with your Supabase server.' : 'Synced with Seed Cloud.' });
+          // Informational only: fire and forget so a portal outage cannot fail sync.
+          if (!this.custom) void this.reportUsage(false).catch(() => undefined);
           return;
         }
       }

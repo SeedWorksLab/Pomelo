@@ -37,6 +37,13 @@ const messages = {
   syncError: ['Sync failed', 'Synchronisierung fehlgeschlagen', 'Sikertelen szinkronizálás'],
   shared: ['Shared notes', 'Geteilte Notizen', 'Megosztott jegyzetek'],
   collaborators: ['Collaborators', 'Mitwirkende', 'Közreműködők'],
+  personal: ['Private', 'Privat', 'Személyes'],
+  work: ['Work', 'Arbeit', 'Munka'],
+  projects: ['Projects', 'Projekte', 'Projektek'],
+  addProject: ['Add project', 'Projekt hinzufügen', 'Projekt hozzáadása'],
+  defaultWorkspace: ['Default workspace', 'Standardbereich', 'Alapértelmezett munkaterület'],
+  colorScheme: ['Color scheme', 'Farbschema', 'Színséma'],
+  moveTo: ['Move to', 'Verschieben nach', 'Áthelyezés ide'],
 } as const;
 type Key = keyof typeof messages;
 export const translate = (language: Language, key: Key) => messages[key][language === 'de' ? 1 : language === 'hu' ? 2 : 0];

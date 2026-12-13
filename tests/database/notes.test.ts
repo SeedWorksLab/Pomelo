@@ -69,13 +69,14 @@ it('restores trash to the original archive and removes expired or immediately de
 
 it('persists appearance settings and validates restored values', async () => {
   expect(await loadPreferences(db)).toEqual(defaultPreferences);
-  await savePreferences({ mode: 'dark', cutoff: 8 }, db);
-  expect(await loadPreferences(db)).toEqual({ mode: 'dark', cutoff: 8 });
-  await savePreferences({ mode: 'light', cutoff: 3 }, db);
-  expect(await loadPreferences(db)).toEqual({ mode: 'light', cutoff: 3 });
-  sqlite.prepare('UPDATE preferences SET value = ?').run('{"mode":"unexpected","cutoff":900}');
+  await savePreferences({ mode: 'dark', cutoff: 8, defaultWorkspace: 'work', scheme: 'lagoon' }, db);
+  expect(await loadPreferences(db)).toEqual({ mode: 'dark', cutoff: 8, defaultWorkspace: 'work', scheme: 'lagoon' });
+  await savePreferences({ mode: 'light', cutoff: 3, defaultWorkspace: 'personal', scheme: 'berry' }, db);
+  expect(await loadPreferences(db)).toEqual({ mode: 'light', cutoff: 3, defaultWorkspace: 'personal', scheme: 'berry' });
+  sqlite.prepare('UPDATE preferences SET value = ?').run('{"mode":"unexpected","cutoff":900,"scheme":"neon"}');
   expect(await loadPreferences(db)).toEqual(defaultPreferences);
-  await expect(savePreferences({ mode: 'dark', cutoff: 900 }, db)).rejects.toThrow();
+  await expect(savePreferences({ mode: 'dark', cutoff: 900, defaultWorkspace: 'work', scheme: 'lagoon' }, db)).rejects.toThrow();
+  await expect(savePreferences({ mode: 'dark', cutoff: 8, defaultWorkspace: 'work', scheme: 'neon' as never }, db)).rejects.toThrow();
 });
 
 it('keeps the original migration repeatable and enforces boolean constraints', () => {

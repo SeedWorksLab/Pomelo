@@ -79,6 +79,11 @@ export function CloudSettings() {
           onChangeText={(text) => { setPublishableKey(text); setConsent(false); }} />
       </>}
       {host && <Text>Your sign-in details and synced notes will be sent to {host}. Its operator can read synced notes.</Text>}
+      {provider === 'seed' && <Text>
+        Signing in to a Seed account also records this platform’s connection and
+        your notebook’s note count and size in the SeedWorks account portal. Note
+        text, titles, labels and images are not included.
+      </Text>}
       <TextInput label="Account email" value={email} onChangeText={setEmail}
         autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" disabled={cloud.busy} />
       <TextInput label="Password" accessibilityLabel="Seed account password" value={password} onChangeText={setPassword}

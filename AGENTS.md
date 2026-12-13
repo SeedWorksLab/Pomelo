@@ -21,11 +21,15 @@ Sibling repositories are read-only references, never targets of this repo's work
 
 ## Privacy and safety
 
-- No ads, analytics, telemetry, crash reporting, Google SDKs, AI providers,
-  remote note assets, URL previews or arbitrary internet access.
+- No ads, third-party analytics, third-party telemetry, crash reporting, Google
+  SDKs, AI providers, remote note assets, URL previews or arbitrary internet
+  access. The sole telemetry is the Seed Cloud account usage report sent only
+  after Seed account sign-in, containing only the platform connection label,
+  non-deleted note count, serialized byte count and report time — never note
+  content, titles, labels, images, search terms or credentials.
 - Permitted connections: optional Seed Cloud or an explicitly configured
-  Supabase instance for sync; scoped GitHub release-note reads for Pomelo and
-  Grape; and optional Android updates from official Pomelo releases. See
+  Supabase instance for sync; scoped GitHub release-note reads for Pomelo; and
+  optional Android updates from official Pomelo releases. See
   `docs/privacy.md` for consent, isolation, and release verification requirements.
 - Network adapters must enforce exact HTTPS origins and paths, bounded time and
   size, and credential isolation. Do not follow redirects automatically; only

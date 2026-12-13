@@ -1,8 +1,8 @@
 import { fetch as expoFetch } from 'expo/fetch';
-import { findApkRelease, parseReleaseNotes, releaseEndpoint, type ReleaseRepo } from '../services/release-policy';
+import { findApkRelease, parseReleaseNotes, releaseEndpoint } from '../services/release-policy';
 
-async function readReleases(repo: ReleaseRepo, latest: boolean, signal: AbortSignal): Promise<unknown> {
-  const url = releaseEndpoint(repo, latest);
+async function readReleases(latest: boolean, signal: AbortSignal): Promise<unknown> {
+  const url = releaseEndpoint(latest);
   if (signal.aborted) throw new Error('Release request cancelled.');
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -11,7 +11,7 @@ async function readReleases(repo: ReleaseRepo, latest: boolean, signal: AbortSig
   try {
     const response = await expoFetch(url, {
       method: 'GET', redirect: 'error', credentials: 'omit', signal: controller.signal,
-      headers: { Accept: 'application/vnd.github+json' },
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Pomelo' },
     });
     if (response.redirected || (response.url && response.url !== url)) throw new Error('Unexpected release endpoint.');
     if (latest && response.status === 404) return null;
@@ -38,9 +38,9 @@ async function readReleases(repo: ReleaseRepo, latest: boolean, signal: AbortSig
   }
 }
 
-export async function fetchReleaseNotes(repo: ReleaseRepo, signal: AbortSignal) {
-  return parseReleaseNotes(await readReleases(repo, false, signal));
+export async function fetchReleaseNotes(signal: AbortSignal) {
+  return parseReleaseNotes(await readReleases(false, signal));
 }
 export async function checkForApk(version: string, signal: AbortSignal) {
-  return findApkRelease(await readReleases('Pomelo', true, signal), version);
+  return findApkRelease(await readReleases(true, signal), version);
 }

@@ -10,7 +10,7 @@ module.exports = function withProductionSigning(config) {
     mod.modResults.contents = gradle.replace(debugRelease, '$1signingConfig (pomeloUseProduction ? signingConfigs.pomeloProduction : signingConfigs.debug)')
       .replace('    signingConfigs {', `    ${marker}
     def pomeloSigning = ['POMELO_RELEASE_KEYSTORE', 'POMELO_RELEASE_STORE_PASSWORD',
-        'POMELO_RELEASE_KEY_ALIAS', 'POMELO_RELEASE_KEY_PASSWORD', 'POMELO_UPDATE_SIGNER_SHA256'].collect { System.getenv(it) }
+        'POMELO_RELEASE_KEY_ALIAS', 'POMELO_RELEASE_KEY_PASSWORD'].collect { System.getenv(it) }
     def pomeloUseProduction = pomeloSigning.any { it }
     if (pomeloUseProduction && !pomeloSigning.every { it }) {
         throw new GradleException('Set all Pomelo production signing environment variables together.')

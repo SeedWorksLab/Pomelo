@@ -7,6 +7,7 @@ describe('Seed Cloud boundary', () => {
 
   it('permits only implemented Seed endpoints with consent', () => {
     expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/rest/v1/rpc/pomelo_sync_push`, true)).not.toThrow();
+    expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/rest/v1/rpc/seed_report_app_usage`, true)).not.toThrow();
     expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/auth/v1/token?grant_type=password`, true)).not.toThrow();
     expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/auth/v1/token?grant_type=refresh_token`, true)).not.toThrow();
     expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/auth/v1/logout?scope=local`, true)).not.toThrow();
@@ -41,6 +42,7 @@ it('confirms an exact custom HTTPS origin and rejects secret keys or arbitrary p
   const custom = parseCustomCloud('https://Custom.Example.test:8443/', key);
   expect(custom.origin).toBe('https://custom.example.test:8443');
   expect(() => assertSeedCloudRequest(`${custom.origin}/rest/v1/rpc/pomelo_sync_pull`, true, custom)).not.toThrow();
+  expect(() => assertSeedCloudRequest(`${custom.origin}/rest/v1/rpc/seed_report_app_usage`, true, custom)).toThrow();
   expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/rest/v1/rpc/pomelo_sync_pull`, true, custom)).toThrow();
   for (const value of ['http://custom.example.test', 'https://custom.example.test/path', 'https://user@custom.example.test', SEED_CLOUD_ORIGIN]) {
     expect(() => parseCustomCloud(value, key)).toThrow();

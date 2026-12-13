@@ -2,8 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { releaseInfo } from '../../src/config/release-info';
 
-it('updates only Expo release metadata and leaves it intact after a rejected bump', () => {
+it('updates Expo release metadata and generated release info atomically', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pomelo-version-'));
   try {
     const file = join(dir, 'app.json');
@@ -22,11 +23,22 @@ it('updates only Expo release metadata and leaves it intact after a rejected bum
     const saved = readFileSync(file, 'utf8');
     expect(JSON.parse(saved)).toEqual({ expo: { version: '0.2.0-beta.1',
       android: { ...android, versionCode: 12 }, plugins: ['expo-sqlite'] } });
+    const savedInfo = readFileSync(join(dir, 'src', 'config', 'release-info.ts'), 'utf8');
+    expect(savedInfo).toContain("version: '0.2.0-beta.1'");
+    expect(savedInfo).toContain('versionCode: 12');
+    expect(savedInfo).toMatch(/releasedAt: '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z'/);
     for (const [version, code] of [['0.2.0', '12'], ['0.2.0', '2100000001'], ['patch', '13']]) {
       expect(run(version, code).status).not.toBe(0);
       expect(readFileSync(file, 'utf8')).toBe(saved);
+      expect(readFileSync(join(dir, 'src', 'config', 'release-info.ts'), 'utf8')).toBe(savedInfo);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it('keeps the checked-in release info aligned with app.json', () => {
+  const config = JSON.parse(readFileSync(join(__dirname, '../../app.json'), 'utf8'));
+  expect(releaseInfo.version).toBe(config.expo.version);
+  expect(releaseInfo.versionCode).toBe(config.expo.android.versionCode);
 });

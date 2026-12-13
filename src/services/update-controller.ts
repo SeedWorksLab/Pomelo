@@ -12,7 +12,8 @@ interface UpdateState {
   release: ApkRelease | null;
   message: string;
 }
-const DAY = 86_400_000;
+const CHECK_INTERVAL = 15 * 60_000;
+const MANUAL_INTERVAL = 60_000;
 
 export class UpdateController {
   private listeners = new Set<() => void>();
@@ -30,7 +31,12 @@ export class UpdateController {
     private readonly load = readUpdatePreferences,
     private readonly save = writeUpdatePreferences,
     private readonly foreground = () => true,
-  ) {}
+  ) {
+    if (!native) this.state = {
+      ...this.state,
+      capability: { enabled: false, version: '', mayInstall: false, notifications: false },
+    };
+  }
 
   readonly snapshot = () => this.state;
   readonly subscribe = (listener: () => void) => {
@@ -47,7 +53,7 @@ export class UpdateController {
     });
     return () => { subscription?.remove(); this.cancel(); };
   }
-  async resume() {
+  async resume(force = false) {
     if (!this.native || !this.foreground()) return;
     try {
       if (!this.initialized) {
@@ -59,7 +65,7 @@ export class UpdateController {
       this.update({ capability, enabled: capability.enabled && this.preferences.enabled });
       if (this.state.enabled) {
         if (this.state.phase === 'ready') await this.install(false);
-        else await this.checkNow(true);
+        else await this.checkNow(true, force);
       }
     } catch { this.update({ message: 'Could not load Android update settings.' }); }
   }
@@ -71,30 +77,29 @@ export class UpdateController {
     try {
       await this.save(next);
       this.preferences = next;
-      this.update({ enabled, message: enabled ? 'Automatic updates are on while Pomelo is open.' : 'Automatic updates are off.' });
+      this.update({ enabled, message: enabled ? 'Checked for updates when Pomelo opens.' : 'Update checks are off.' });
     } catch { this.update({ message: 'Could not save your update preference.' }); }
     finally { this.toggling = false; }
     if (this.state.enabled) {
-      if (this.state.phase === 'available') await this.download();
-      else if (this.state.phase === 'ready') await this.install(false);
+      if (!this.state.capability?.notifications) await this.native?.requestNotifications().catch(() => undefined);
+      if (this.state.phase === 'ready') await this.install(false);
       else await this.checkNow(true);
     }
   }
-  async checkNow(automatic = false) {
+  async checkNow(automatic = false, force = false) {
     const capability = this.state.capability;
     if (!capability?.enabled || this.work || this.toggling || this.state.phase === 'installing' || !this.foreground()) return;
     if (automatic && (!this.state.enabled || this.state.phase === 'ready')) return;
-    if (this.state.phase === 'ready') return;
+    if (this.state.phase === 'ready' || this.state.phase === 'downloading') return;
     const now = Date.now();
     const elapsed = now - this.preferences.checkedAt;
-    if (elapsed >= 0 && elapsed < (automatic ? DAY : 60_000)) {
+    if (!force && elapsed >= 0 && elapsed < (automatic ? CHECK_INTERVAL : MANUAL_INTERVAL)) {
       if (!automatic) this.update({ message: 'Recently checked. Try again in a minute.' });
       return;
     }
     const controller = new AbortController();
     this.work = controller;
     this.update({ phase: 'checking', message: 'Checking GitHub for updates…' });
-    let download = false;
     try {
       const next = { ...this.preferences, checkedAt: now };
       this.preferences = next;
@@ -102,22 +107,24 @@ export class UpdateController {
       if (controller.signal.aborted) return;
       const release = await this.check(capability.version, controller.signal);
       if (controller.signal.aborted) return;
-      download = !!release && this.state.enabled;
-      this.update({ phase: release ? 'available' : 'idle', release, message: release ? `Pomelo ${release.version} is available.` : 'No newer Android release is available.' });
+      this.update({
+        phase: release ? 'available' : 'idle', release,
+        message: release ? `Pomelo ${release.version} is available.` : 'Pomelo is up to date.',
+      });
     } catch {
       if (!controller.signal.aborted) this.update({ phase: 'idle', release: null, message: 'Could not check for updates. Try again later.' });
     } finally { this.work = null; }
-    if (download && !controller.signal.aborted) await this.download();
   }
   async download() {
     const { release, capability } = this.state;
     if (!this.native || !release || !capability?.enabled || this.work || this.toggling || this.state.phase !== 'available' || !this.foreground()) return;
+    if (!capability.notifications) await this.native.requestNotifications().catch(() => undefined);
     this.work = new AbortController();
     this.cancelled = false;
     this.prompted = false;
     this.update({ phase: 'downloading', progress: 0, message: `Downloading Pomelo ${release.version}…` });
     try {
-      await this.native.download(release.version, release.size, release.digest ?? '');
+      await this.native.download(release.version, release.size, release.digest ?? '', release.assetName);
       if (!this.cancelled) this.update({ phase: 'ready', progress: 1, message: 'Update verified and ready to install.' });
       else this.update({ phase: 'available', message: 'Update cancelled.' });
     } catch {
@@ -157,7 +164,10 @@ export class UpdateController {
     finally { this.update({ phase: 'ready' }); }
   }
   async requestNotifications() {
-    try { await this.native?.requestNotifications(); }
-    catch { this.update({ message: 'Could not open the notification permission prompt.' }); }
+    try {
+      await this.native?.requestNotifications();
+      const capability = await this.native?.capability();
+      if (capability) this.update({ capability });
+    } catch { this.update({ message: 'Could not open the notification permission prompt.' }); }
   }
 }
