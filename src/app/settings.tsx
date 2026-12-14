@@ -33,7 +33,7 @@ export default function SettingsScreen() {
     finally { lock.current = false; setSaving(false); }
   };
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1 }}>
-  <ScrollView contentContainerStyle={{ padding: theme.spacing[4], gap: theme.spacing[4] }}>
+  <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: theme.spacing[4], gap: theme.spacing[4] }}>
     {!page && (['account', 'appearance', 'language', 'releases', 'updates', 'about'] as const).map((section) => <List.Item key={section}
       title={t(section === 'releases' ? 'releaseNotes' : section)}
       right={(props) => <List.Icon {...props} icon="chevron-right" />}

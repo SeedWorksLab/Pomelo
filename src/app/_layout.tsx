@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
-import { Stack } from 'expo-router';
-import { Platform } from 'react-native';
+import { Stack, usePathname } from 'expo-router';
+import { Keyboard, Platform } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { PaperProvider } from 'react-native-paper';
@@ -22,7 +22,9 @@ export default function RootLayout() {
 function AppLayout() {
   const theme = useSystemTheme();
   const { t } = useLanguage();
+  const pathname = usePathname();
   useEffect(() => { void SplashScreen.hideAsync(); }, []);
+  useEffect(() => { Keyboard.dismiss(); }, [pathname]);
 
   return (
     <PaperProvider theme={theme}>

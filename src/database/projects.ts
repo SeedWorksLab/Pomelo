@@ -145,7 +145,7 @@ export async function eraseProject(id: string): Promise<void> {
 // Phases
 export async function getPhases(projectId: string, db?: SQLiteDatabase): Promise<ProjectPhase[]> {
   if (!db) return serializeWrite(async () => getPhases(projectId, await getDatabase()));
-  return (await db.getAllAsync<any>(`SELECT ${phCols} FROM project_phases WHERE project_id = ? ORDER BY position ASC, created_at ASC, id ASC`, projectId)).map(mapPhase);
+  return (await db.getAllAsync<any>(`SELECT ${phCols} FROM project_phases WHERE project_id = ? AND deleted_at IS NULL ORDER BY position ASC, created_at ASC, id ASC`, projectId)).map(mapPhase);
 }
 export async function createPhase(projectId: string, name: string): Promise<string> {
   return local(async (db) => {
@@ -166,20 +166,20 @@ export async function updatePhase(id: string, patch: Partial<Pick<ProjectPhase, 
 }
 export async function deletePhase(id: string): Promise<void> {
   return local(async (db) => {
-    const phase = await db.getFirstAsync<{ project_id: string }>('SELECT project_id FROM project_phases WHERE id = ?', id);
+    const phase = await db.getFirstAsync<{ project_id: string }>('SELECT project_id FROM project_phases WHERE id = ? AND deleted_at IS NULL', id);
     if (!phase) return;
-    const count = (await db.getFirstAsync<{ c: number }>('SELECT COUNT(*) AS c FROM project_phases WHERE project_id = ?', phase.project_id))?.c ?? 0;
+    const count = (await db.getFirstAsync<{ c: number }>('SELECT COUNT(*) AS c FROM project_phases WHERE project_id = ? AND deleted_at IS NULL', phase.project_id))?.c ?? 0;
     if (count <= 1) throw new Error('A project needs at least one phase.');
     const t = now();
     await db.runAsync('UPDATE notes SET deleted_at = ?, updated_at = ? WHERE project_phase_id = ? AND deleted_at IS NULL', t, t, id);
-    await db.runAsync('DELETE FROM project_phases WHERE id = ?', id);
+    await db.runAsync('UPDATE project_phases SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL', t, t, id);
   });
 }
 
 // Requirements
 export async function getRequirements(projectId: string, db?: SQLiteDatabase): Promise<ProjectRequirement[]> {
   if (!db) return serializeWrite(async () => getRequirements(projectId, await getDatabase()));
-  return (await db.getAllAsync<any>(`SELECT ${rCols} FROM project_requirements WHERE project_id = ? ORDER BY position ASC, created_at ASC, id ASC`, projectId)).map(mapReq);
+  return (await db.getAllAsync<any>(`SELECT ${rCols} FROM project_requirements WHERE project_id = ? AND deleted_at IS NULL ORDER BY position ASC, created_at ASC, id ASC`, projectId)).map(mapReq);
 }
 export async function createRequirement(projectId: string, title: string): Promise<void> {
   return local(async (db) => {
@@ -200,13 +200,13 @@ export async function updateRequirement(id: string, patch: Partial<Pick<ProjectR
   });
 }
 export async function deleteRequirement(id: string): Promise<void> {
-  return local(async (db) => { await db.runAsync('DELETE FROM project_requirements WHERE id = ?', id); });
+  return local(async (db) => { const t = now(); await db.runAsync('UPDATE project_requirements SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL', t, t, id); });
 }
 
 export async function getProjectStats(projectId: string, db?: SQLiteDatabase): Promise<ProjectStats> {
   if (!db) return serializeWrite(async () => getProjectStats(projectId, await getDatabase()));
-  const req = await db.getFirstAsync<any>('SELECT COUNT(*) AS requirementCount, SUM(CASE WHEN done=1 THEN 1 ELSE 0 END) AS doneCount, SUM(value) AS totalValue, SUM(CASE WHEN done=1 THEN value ELSE 0 END) AS doneValue FROM project_requirements WHERE project_id = ?', projectId);
-  const spend = await db.getFirstAsync<any>('SELECT COALESCE(SUM(spend_eur),0) AS totalSpendEur, COALESCE(SUM(budget_eur),0) AS totalBudgetEur FROM project_phases WHERE project_id = ?', projectId);
+  const req = await db.getFirstAsync<any>('SELECT COUNT(*) AS requirementCount, SUM(CASE WHEN done=1 THEN 1 ELSE 0 END) AS doneCount, SUM(value) AS totalValue, SUM(CASE WHEN done=1 THEN value ELSE 0 END) AS doneValue FROM project_requirements WHERE project_id = ? AND deleted_at IS NULL', projectId);
+  const spend = await db.getFirstAsync<any>('SELECT COALESCE(SUM(spend_eur),0) AS totalSpendEur, COALESCE(SUM(budget_eur),0) AS totalBudgetEur FROM project_phases WHERE project_id = ? AND deleted_at IS NULL', projectId);
   const requirementCount = Number(req?.requirementCount ?? 0);
   const doneCount = Number(req?.doneCount ?? 0);
   return {

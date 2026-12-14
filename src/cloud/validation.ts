@@ -19,7 +19,7 @@ export function parseSyncNote(value: unknown): SyncNote {
     || !timestamp(value.createdAt) || !timestamp(value.updatedAt)
     || (value.deletedAt !== null && !timestamp(value.deletedAt))
     || !['text', 'checklist'].includes(String(value.kind))
-    || !['default', 'peach', 'mint', 'lavender', 'lemon', 'pomelo', 'citrus'].includes(String(value.background))
+    || !['default', 'peach', 'mint', 'lavender', 'lemon', 'pomelo', 'citrus', 'background1', 'background2', 'background3'].includes(String(value.background))
     || typeof value.position !== 'number' || !Number.isFinite(value.position) || Math.abs(value.position) > 1e300
     || !Array.isArray(value.items) || value.items.length > 500) throw new Error('Invalid cloud note.');
   const ids = new Set<string>();
@@ -30,10 +30,21 @@ export function parseSyncNote(value: unknown): SyncNote {
     ids.add(item.id);
     return { id: item.id, text: item.text, done: item.done };
   });
+  const workspace = value.workspace === undefined ? undefined : value.workspace;
+  if (workspace !== undefined && workspace !== 'personal' && workspace !== 'work') throw new Error('Invalid cloud note.');
+  const projectPhaseId = value.projectPhaseId === undefined ? undefined : value.projectPhaseId;
+  if (projectPhaseId !== undefined && projectPhaseId !== null && (typeof projectPhaseId !== 'string' || !UUID.test(projectPhaseId))) {
+    throw new Error('Invalid cloud note.');
+  }
+  const projectDefault = value.projectDefault === undefined ? undefined : value.projectDefault;
+  if (projectDefault !== undefined && typeof projectDefault !== 'boolean') throw new Error('Invalid cloud note.');
   const note: SyncNote = {
     uuid: value.uuid, title: value.title, body: value.body, pinned: value.pinned, archived: value.archived,
     createdAt: value.createdAt, updatedAt: value.updatedAt, deletedAt: value.deletedAt,
     kind: value.kind as SyncNote['kind'], background: value.background as string, position: value.position, items,
+    ...(workspace !== undefined ? { workspace } : {}),
+    ...(projectPhaseId !== undefined ? { projectPhaseId } : {}),
+    ...(projectDefault !== undefined ? { projectDefault } : {}),
   };
   if (value.sharedStyle !== undefined) note.sharedStyle = parseSharedStyle(value.sharedStyle);
   if (note.kind === 'checklist' && (note.body !== noteBody(note) || note.body.length > 100_000)) {

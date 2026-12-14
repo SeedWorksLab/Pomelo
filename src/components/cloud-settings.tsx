@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Platform, View } from 'react-native';
-import { Button, Checkbox, SegmentedButtons, Text, TextInput } from 'react-native-paper';
+import { Keyboard, Platform, View } from 'react-native';
+import { Button, Checkbox, SegmentedButtons, Text } from 'react-native-paper';
+import { AutoDismissTextInput } from './auto-dismiss-text-input';
 import { useCloud } from '../cloud/provider';
 import { cloudConfigured } from '../cloud/transport';
 import { useAppTheme } from '../theme';
@@ -38,6 +39,7 @@ export function CloudSettings() {
   const signIn = async () => {
     setError('');
     const secret = password;
+    Keyboard.dismiss();
     setPassword('');
     try {
       const selected = provider === 'custom' ? parseCustomCloud(origin, publishableKey) : undefined;
@@ -71,10 +73,10 @@ export function CloudSettings() {
       {provider === 'seed' && !cloudConfigured() && <Text>Seed Cloud is not configured in this build. Local notes remain available.</Text>}
       {provider === 'custom' && <>
         <Text>Use a trusted Supabase server with the Pomelo sync backend installed. Use credentials for that server, not your Seed account.</Text>
-        <TextInput label="Supabase HTTPS origin" placeholder="https://project.supabase.co" value={origin}
+        <AutoDismissTextInput label="Supabase HTTPS origin" placeholder="https://project.supabase.co" value={origin}
           autoCapitalize="none" autoCorrect={false} keyboardType="url" disabled={cloud.busy || loading}
           onChangeText={(text) => { setOrigin(text); setPublishableKey(''); setPassword(''); setConsent(false); }} />
-        <TextInput label="Publishable key (sb_publishable_…)" value={publishableKey}
+        <AutoDismissTextInput label="Publishable key (sb_publishable_…)" value={publishableKey}
           autoCapitalize="none" autoCorrect={false} disabled={cloud.busy || loading}
           onChangeText={(text) => { setPublishableKey(text); setConsent(false); }} />
       </>}
@@ -84,9 +86,9 @@ export function CloudSettings() {
         your notebook’s note count and size in the SeedWorks account portal. Note
         text, titles, labels and images are not included.
       </Text>}
-      <TextInput label="Account email" value={email} onChangeText={setEmail}
+      <AutoDismissTextInput label="Account email" value={email} onChangeText={setEmail}
         autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" disabled={cloud.busy} />
-      <TextInput label="Password" accessibilityLabel="Seed account password" value={password} onChangeText={setPassword}
+      <AutoDismissTextInput label="Password" accessibilityLabel="Seed account password" value={password} onChangeText={setPassword}
         secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="current-password" disabled={cloud.busy} />
       <Checkbox.Item label="Allow sync and upload this notebook to the selected server"
         accessibilityLabel="Consent to sync" status={consent ? 'checked' : 'unchecked'}

@@ -82,7 +82,7 @@ export async function getNotes(
   }
   const rows = await database.getAllAsync<NoteRow>(
     `SELECT uuid, title, substr(body, 1, ?) AS body, pinned, archived,
-      created_at, updated_at, deleted_at, kind, '[]' AS items_json, background, label_id, trashed_at,
+      created_at, updated_at, deleted_at, kind, items_json, background, label_id, trashed_at,
       (SELECT json_group_object(key, value) FROM json_each(notes.format_json)
         WHERE key IN ('title', 'body') OR (key GLOB 'paragraph:[0-9]*' AND CAST(substr(key, 11) AS INTEGER) < ?)) AS format_json,
       workspace, project_phase_id, project_default FROM notes
@@ -93,7 +93,10 @@ export async function getNotes(
   );
   return rows.map((row) => {
     const { body, ...note } = rowToNote(row);
-    return { ...note, preview: body };
+    const preview = note.kind === 'checklist'
+      ? note.items.slice(0, NOTE_LIMITS.preview).map((item) => `${item.indented ? '  ' : ''}${item.done ? '☑' : '☐'} ${item.text}`).join('\n').slice(0, NOTE_LIMITS.preview)
+      : body;
+    return { ...note, preview };
   });
 }
 

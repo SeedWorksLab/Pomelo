@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, LayoutAnimation, Platform, Pressable, StyleSheet, View, useWindowDimensions, type ViewStyle } from 'react-native';
+import { AppState, Keyboard, LayoutAnimation, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router, useNavigation } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { ActivityIndicator, Appbar, Button, Card, Dialog, List, Portal, Searchbar, SegmentedButtons, Text, TextInput } from 'react-native-paper';
+import { ActivityIndicator, Appbar, Button, Card, Dialog, List, Portal, Searchbar, SegmentedButtons, Text } from 'react-native-paper';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AutoDismissTextInput } from '../components/auto-dismiss-text-input';
 import { NoteCard } from '../components/note-card';
 import { ProjectView } from '../components/project-view';
 import { NavigationDrawer, type NoteSection } from '../components/navigation-drawer';
@@ -12,7 +13,7 @@ import { useNoteDropPreview } from '../components/use-note-drop-preview';
 import { useReducedMotion } from '../components/use-reduced-motion';
 import { eraseTrashedNote, getNotes, moveNote, purgeExpiredTrash, setNoteFlag, setNoteTrashed } from '../database/notes';
 import { createLabel, getLabels } from '../database/labels';
-import { archiveProject, createProject, eraseProject, getArchivedProjects, getProjects, getTrashedProjects, setProjectParent, trashProject } from '../database/projects';
+import { archiveProject, createProject, eraseProject, getArchivedProjects, getProjects, getTrashedProjects, reorderProject, setProjectParent, trashProject } from '../database/projects';
 import type { Project } from '../models/project';
 import { NOTE_LIMITS, type Label, type NotePreview, type Workspace } from '../models/note';
 import { useAppTheme } from '../theme';
@@ -202,6 +203,7 @@ export default function NotesScreen() {
     onAddProject={() => { setProjectName(''); setProjectError(''); setAddingProject(true); }}
     onOpenProject={openProject}
     onReparentProject={(id, parentId) => { void setProjectParent(id, parentId).then(refreshMeta).catch((e) => setError(e instanceof Error ? e.message : 'Could not move project.')); }}
+    onReorderProject={(id, targetId) => { void reorderProject(id, targetId).then(refreshMeta).catch((e) => setError(e instanceof Error ? e.message : 'Could not reorder project.')); }}
     onSelect={(destination) => {
       if (destination === 'settings') { setMenu(false); router.push('/settings'); }
       else { setSection(destination); if (overlayDrawer) setMenu(false); }
@@ -221,10 +223,10 @@ export default function NotesScreen() {
          <Appbar.Action icon="menu" accessibilityLabel={menu ? t('closeMenu') : t('openMenu')}
           accessibilityState={{ expanded: menu }} onPress={() => { setAdding(false); setMenu(!menu); }} />
           <Searchbar placeholder={t('search')} accessibilityLabel={t('search')} value={query} onChangeText={setQuery}
-            style={{ flex: 1, height: 48, backgroundColor: 'transparent' }} inputStyle={{ minHeight: 48 }}
+            style={{ flex: 1, minWidth: 0, height: 48, backgroundColor: 'transparent' }} inputStyle={{ minHeight: 48 }}
             icon="magnify" elevation={0} />
           {section === 'notes' && wide && <SegmentedButtons value={workspace} onValueChange={(v) => setWorkspace(v as Workspace)}
-            density="small" style={{ marginHorizontal: theme.spacing[3] }}
+            density="small" style={{ flexShrink: 0, marginHorizontal: theme.spacing[2] }}
             buttons={[
               { value: 'personal', label: t('personal') },
               { value: 'work', label: t('work') },
@@ -238,7 +240,7 @@ export default function NotesScreen() {
           </Text>}
           {cloud.client.canShare && section === 'notes' && <Button icon="account-multiple-outline"
             style={{ alignSelf: 'flex-start' }} onPress={() => router.push('./shared')}>{t('shared')}</Button>}
-          {section === 'notes' && !wide && <View style={{ alignSelf: 'flex-start', paddingVertical: theme.spacing[1] }}>
+          {section === 'notes' && !wide && <View style={{ alignSelf: 'stretch', paddingVertical: theme.spacing[1] }}>
             <SegmentedButtons value={workspace} onValueChange={(v) => setWorkspace(v as Workspace)}
               density="small"
               buttons={[
@@ -300,6 +302,7 @@ export default function NotesScreen() {
           </Text>}
           ListFooterComponent={hasMore ? <Button onPress={() => void loadMore()}>Load more</Button> : null}
           keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
         />
       )}
       </View>
@@ -321,15 +324,20 @@ export default function NotesScreen() {
          <Dialog visible={addingLabel} dismissable={!savingLabel} onDismiss={() => setAddingLabel(false)}>
            <Dialog.Title>New label</Dialog.Title>
            <Dialog.Content>
-             <TextInput label="Name" value={labelName} onChangeText={setLabelName} maxLength={80} />
-             <TextInput label="Color (#RRGGBB)" value={labelColor} onChangeText={setLabelColor} maxLength={7} autoCapitalize="none" />
+             <AutoDismissTextInput label="Name" value={labelName} onChangeText={setLabelName} maxLength={80} />
+             <AutoDismissTextInput label="Color (#RRGGBB)" value={labelColor} onChangeText={setLabelColor} maxLength={7} autoCapitalize="none" />
              {!!labelError && <Text accessibilityLiveRegion="polite">{labelError}</Text>}
            </Dialog.Content>
            <Dialog.Actions>
              <Button disabled={savingLabel} onPress={() => setAddingLabel(false)}>Cancel</Button>
              <Button disabled={savingLabel} onPress={async () => {
                setSavingLabel(true);
-               try { await createLabel(labelName, labelColor); setLabels(await getLabels()); setAddingLabel(false); }
+               try {
+                 Keyboard.dismiss();
+                 await createLabel(labelName, labelColor);
+                 setLabels(await getLabels());
+                 setAddingLabel(false);
+               }
                catch { setLabelError('Enter a name and a color such as #638645.'); }
                finally { setSavingLabel(false); }
              }}>Add label</Button>
@@ -363,13 +371,20 @@ export default function NotesScreen() {
          <Dialog visible={addingProject} onDismiss={() => setAddingProject(false)}>
            <Dialog.Title>New project</Dialog.Title>
            <Dialog.Content>
-             <TextInput label="Name" value={projectName} onChangeText={setProjectName} maxLength={120} />
+             <AutoDismissTextInput label="Name" value={projectName} onChangeText={setProjectName} maxLength={120} />
              {!!projectError && <Text accessibilityLiveRegion="polite">{projectError}</Text>}
            </Dialog.Content>
            <Dialog.Actions>
              <Button onPress={() => setAddingProject(false)}>Cancel</Button>
              <Button onPress={async () => {
-               try { const id = await createProject(projectName); await refreshMeta(); setAddingProject(false); if (overlayDrawer) setMenu(false); setSection(`project:${id}`); }
+               try {
+                 Keyboard.dismiss();
+                 const id = await createProject(projectName);
+                 await refreshMeta();
+                 setAddingProject(false);
+                 if (overlayDrawer) setMenu(false);
+                 setSection(`project:${id}`);
+               }
                catch (e) { setProjectError(e instanceof Error ? e.message : 'Could not create project.'); }
              }}>Create</Button>
            </Dialog.Actions>

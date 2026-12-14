@@ -2,7 +2,13 @@ import type { Note } from '../models/note';
 import { noteBody } from '../services/note-service';
 import type { SharedStyle } from './shared-style';
 
-export interface SyncNote extends Note { position: number; sharedStyle?: SharedStyle }
+export interface SyncNote extends Note {
+  position: number;
+  sharedStyle?: SharedStyle;
+  workspace?: 'personal' | 'work';
+  projectPhaseId?: string | null;
+  projectDefault?: boolean;
+}
 export interface RemoteNote { revision: number; note: SyncNote }
 export interface PendingNote { version: number; baseRevision: number; note: SyncNote }
 
@@ -42,6 +48,9 @@ export function mergeNotes(base: SyncNote | null, local: SyncNote, remote: SyncN
     archived: choose(base.archived, local.archived, remote.archived),
     background: choose(base.background, local.background, remote.background),
     position: choose(base.position, local.position, remote.position),
+    workspace: choose(base.workspace ?? 'personal', local.workspace ?? 'personal', remote.workspace ?? 'personal'),
+    projectPhaseId: choose(base.projectPhaseId ?? null, local.projectPhaseId ?? null, remote.projectPhaseId ?? null),
+    projectDefault: choose(base.projectDefault ?? false, local.projectDefault ?? false, remote.projectDefault ?? false),
     updatedAt: [local.updatedAt, remote.updatedAt].sort().at(-1)!,
   };
   if (base.formats || local.formats || remote.formats) {

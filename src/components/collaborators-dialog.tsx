@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
-import { Button, Dialog, SegmentedButtons, Text, TextInput } from 'react-native-paper';
+import { Keyboard, ScrollView, View } from 'react-native';
+import { Button, Dialog, SegmentedButtons, Text } from 'react-native-paper';
+import { AutoDismissTextInput } from './auto-dismiss-text-input';
 import { parseShares, type ShareEntry, type ShareRole } from '../cloud/collaboration';
 import { useCloud } from '../cloud/provider';
 import { publishSharedStyle } from '../database/notes';
@@ -22,6 +23,7 @@ export function CollaboratorsDialog({ uuid, onClose }: { uuid: string; onClose: 
   }, [client, uuid]);
   const mutate = async (action: string, fields: Record<string, unknown>, prepare?: () => Promise<void>) => {
     if (busy) return;
+    if (action === 'invite') Keyboard.dismiss();
     setBusy(true);
     setError('');
     try {
@@ -37,7 +39,7 @@ export function CollaboratorsDialog({ uuid, onClose }: { uuid: string; onClose: 
     <Dialog.ScrollArea style={{ maxHeight: 420 }}>
       <ScrollView keyboardShouldPersistTaps="handled">
         <Text>People must accept their invite. Viewers can read this note; editors can also change the text and styling. Local pictures and labels aren’t shared.</Text>
-        <TextInput label="Seed account email" autoCapitalize="none" keyboardType="email-address" autoCorrect={false}
+        <AutoDismissTextInput label="Seed account email" autoCapitalize="none" keyboardType="email-address" autoCorrect={false}
           value={email} onChangeText={setEmail} maxLength={254} />
         <SegmentedButtons value={role} onValueChange={(value) => { if (value === 'viewer' || value === 'editor') setRole(value); }}
           buttons={[{ value: 'viewer', label: 'Viewer' }, { value: 'editor', label: 'Editor' }]} />

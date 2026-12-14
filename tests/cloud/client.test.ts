@@ -1,7 +1,7 @@
 import { SeedCloudClient } from '../../src/cloud/client';
 import { cloudRequest, CloudHttpError, CloudResponseLimitError } from '../../src/cloud/transport';
 import { readCustomSession, readRefreshToken, removeRefreshToken, storeCustomSession, storeRefreshToken } from '../../src/cloud/session-storage';
-import { applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, hasPendingNotes, setCloudEnabled } from '../../src/database/cloud-sync';
+import { applyRemotePage, applyRemoteProjectPage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, getPendingProjectEntities, hasPendingNotes, hasPendingProjectEntities, setCloudEnabled } from '../../src/database/cloud-sync';
 import { prepareSeedUsageReport } from '../../src/cloud/usage';
 import type { SyncNote } from '../../src/cloud/sync-model';
 
@@ -21,8 +21,8 @@ jest.mock('../../src/cloud/usage', () => ({
   prepareSeedUsageReport: jest.fn().mockResolvedValue(null),
 }));
 jest.mock('../../src/database/cloud-sync', () => ({
-  applyRemotePage: jest.fn(), bindCloudOwner: jest.fn(), getBoundOrigin: jest.fn(), getCloudState: jest.fn(), getPendingNotes: jest.fn(), setCloudEnabled: jest.fn(),
-  hasPendingNotes: jest.fn().mockResolvedValue(false),
+  applyRemotePage: jest.fn(), applyRemoteProjectPage: jest.fn(), bindCloudOwner: jest.fn(), getBoundOrigin: jest.fn(), getCloudState: jest.fn(), getPendingNotes: jest.fn(), getPendingProjectEntities: jest.fn(), setCloudEnabled: jest.fn(),
+  hasPendingNotes: jest.fn().mockResolvedValue(false), hasPendingProjectEntities: jest.fn().mockResolvedValue(false),
 }));
 const owner = '928d18a6-39fa-4e21-a2ab-071d493a6729';
 const session = {
@@ -40,16 +40,21 @@ beforeEach(() => {
   jest.resetAllMocks();
   jest.useFakeTimers({ now: new Date('2026-11-23T12:00:00.000Z') });
   client = new SeedCloudClient();
-  jest.mocked(getCloudState).mockResolvedValue({ owner, cursor: 0, enabled: 1 });
+  jest.mocked(getCloudState).mockResolvedValue({ owner, cursor: 0, enabled: 1, projectCursor: 0 });
   jest.mocked(getBoundOrigin).mockResolvedValue(null);
   jest.mocked(getPendingNotes).mockResolvedValue([]);
+  jest.mocked(getPendingProjectEntities).mockResolvedValue([]);
   jest.mocked(hasPendingNotes).mockImplementation(async () => !!(await getPendingNotes()).length);
+  jest.mocked(hasPendingProjectEntities).mockImplementation(async () => !!(await getPendingProjectEntities()).length);
   jest.mocked(applyRemotePage).mockResolvedValue(false);
+  jest.mocked(applyRemoteProjectPage).mockResolvedValue(false);
   http.mockImplementation(async (path) => {
     if (path.startsWith('/auth/v1/token')) return session;
     if (path.endsWith('pomelo_profile')) return { username: 'Citrus', picture: null };
     if (path.endsWith('pomelo_sync_push')) return [{ accepted: true, uuid: note.uuid, revision: 1 }];
     if (path.endsWith('pomelo_sync_pull')) return { records: [], cursor: 0, more: false };
+    if (path.endsWith('pomelo_project_sync_push')) return [];
+    if (path.endsWith('pomelo_project_sync_pull')) return { records: [], cursor: 0, more: false };
     if (path.endsWith('seed_report_app_usage')) return null;
     if (path.startsWith('/auth/v1/logout')) return null;
     throw new Error(`Unexpected path: ${path}`);
@@ -175,7 +180,7 @@ it('prevents late responses from applying after sign-out and disables automatic 
   expect(http).not.toHaveBeenCalled();
 });
 it('does not restore a disabled notebook even when a stale keychain credential remains', async () => {
-  jest.mocked(getCloudState).mockResolvedValue({ owner, cursor: 0, enabled: 0 });
+  jest.mocked(getCloudState).mockResolvedValue({ owner, cursor: 0, enabled: 0, projectCursor: 0 });
   jest.mocked(readRefreshToken).mockResolvedValue('stale-refresh');
   await client.restore();
   expect(readRefreshToken).not.toHaveBeenCalled();

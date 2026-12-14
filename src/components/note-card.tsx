@@ -72,11 +72,21 @@ export const NoteCard = memo(function NoteCard({ note, label, width, onOpen, onF
     {!!note.preview && <View style={{ marginTop: theme.spacing[2], overflow: 'hidden' }}>
        {note.kind === 'checklist' ? (() => {
          const lines = note.preview.split('\n');
-         const unchecked = lines.filter((l) => l.startsWith('☐'));
-         const checkedCount = lines.filter((l) => l.startsWith('☑')).length;
+         const unchecked = lines.filter((l) => l.trimStart().startsWith('☐'));
+         const checkedCount = lines.filter((l) => l.trimStart().startsWith('☑')).length;
+         const shown = unchecked.slice(0, preferences.cutoff);
          const truncated = note.preview.length >= 120 || unchecked.length > preferences.cutoff;
          return <>
-           <Text variant="bodyMedium" numberOfLines={preferences.cutoff} style={{ color: ink }}>{unchecked.join('\n') || 'No unchecked items'}</Text>
+           <View>
+             {shown.length > 0 ? shown.map((line, index) => {
+               const indented = line.startsWith('  ');
+               const text = line.replace(/^\s*[☐☑]\s?/, '');
+               return <Text key={index} variant="bodyMedium" numberOfLines={1}
+                 style={{ color: ink, marginLeft: indented ? theme.spacing[4] : 0, opacity: 0.95 }}>
+                 {line.trimStart().startsWith('☑') ? '☑' : '☐'} {text}
+               </Text>;
+             }) : <Text variant="bodyMedium" style={{ color: ink }}>No unchecked items</Text>}
+           </View>
            {truncated && <Text variant="bodySmall" style={{ color: ink, opacity: 0.7 }}>…</Text>}
            {checkedCount > 0 && <Text variant="bodySmall" style={{ color: ink, opacity: 0.6 }}>+ {checkedCount} checked item{checkedCount === 1 ? '' : 's'}</Text>}
          </>;

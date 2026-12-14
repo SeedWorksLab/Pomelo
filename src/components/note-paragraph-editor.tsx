@@ -4,6 +4,7 @@ import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { NOTE_LIMITS, type NoteFormats } from '../models/note';
 import { paragraphFormat, paragraphKey, spliceParagraphs } from '../services/note-paragraphs';
 import { textFormatStyle } from '../services/text-format';
+import { editorTextStyle } from '../services/editor-text-scale';
 import { useAppTheme } from '../theme';
 import { useLanguage } from '../theme/language';
 
@@ -34,16 +35,21 @@ export function NoteParagraphEditor({ body, formats, ink, hint, disabled, onFocu
   }, [focus]);
 
   return <FlashList ref={list} data={lines} keyExtractor={(_, index) => String(index)} extraData={formats} ListFooterComponent={footer}
-    keyboardShouldPersistTaps="always" contentContainerStyle={{ paddingHorizontal: theme.spacing[3], paddingVertical: theme.spacing[2] }}
+    keyboardShouldPersistTaps="always" automaticallyAdjustKeyboardInsets contentContainerStyle={{ paddingHorizontal: theme.spacing[3], paddingVertical: theme.spacing[2] }}
     renderItem={({ item: value, index }) => <TextInput
       ref={(input) => { if (input) inputs.current.set(index, input); else inputs.current.delete(index); }}
       placeholder={lines.length === 1 ? t('paragraph') : undefined}
       accessibilityLabel={`Note paragraph ${index + 1}`}
       multiline underlineColorAndroid="transparent" placeholderTextColor={hint}
-      style={[theme.fonts.bodyLarge, styles.paragraph, textFormatStyle(paragraphFormat(formats, index), ink)]}
+      style={[theme.fonts.bodyLarge, styles.paragraph, textFormatStyle(paragraphFormat(formats, index), ink),
+         editorTextStyle([theme.fonts.bodyLarge, textFormatStyle(paragraphFormat(formats, index), ink)])]}
       editable={!disabled} value={value}
       maxLength={NOTE_LIMITS.body - body.length + value.length}
-      onFocus={() => { caret.current = { start: -1, end: -1 }; onFocus(paragraphKey(index)); }}
+      onFocus={() => {
+        caret.current = { start: -1, end: -1 };
+        onFocus(paragraphKey(index));
+        list.current?.scrollToIndex({ index, animated: true, viewPosition: 0.3 });
+      }}
       onSelectionChange={({ nativeEvent: { selection } }) => { caret.current = selection; }}
       onKeyPress={(event) => {
         if (event.nativeEvent.key !== 'Backspace' || index < 1 || caret.current.start !== 0 || caret.current.end !== 0) return;

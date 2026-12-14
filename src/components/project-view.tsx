@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LayoutAnimation, ScrollView, StyleSheet, View } from 'react-native';
+import { Keyboard, LayoutAnimation, ScrollView, StyleSheet, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router, useNavigation } from 'expo-router';
 import {
   ActivityIndicator, Button, Card, Checkbox, Dialog, Divider, IconButton, List, Menu,
-  Portal, ProgressBar, SegmentedButtons, Text, TextInput,
+  Portal, ProgressBar, SegmentedButtons, Text,
 } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddNoteActions } from './add-note-actions';
+import { AutoDismissTextInput } from './auto-dismiss-text-input';
 import { NoteCard } from './note-card';
 import { useNoteDropPreview } from './use-note-drop-preview';
 import { useReducedMotion } from './use-reduced-motion';
@@ -157,6 +158,7 @@ export function ProjectView({ projectId, search, onClose, onChanged }: Props) {
   const addPhase = async (project: Project) => {
     const name = newPhase.trim();
     if (!name || saving) return;
+    Keyboard.dismiss();
     setSaving(true);
     setError('');
     try {
@@ -313,7 +315,7 @@ export function ProjectView({ projectId, search, onClose, onChanged }: Props) {
       <Dialog visible={rename !== null} onDismiss={() => setRename(null)}>
         <Dialog.Title>Rename project</Dialog.Title>
         <Dialog.Content>
-          <TextInput label="Project name" value={rename ?? ''} onChangeText={setRename} maxLength={120} autoFocus />
+          <AutoDismissTextInput label="Project name" value={rename ?? ''} onChangeText={setRename} maxLength={120} autoFocus />
         </Dialog.Content>
         <Dialog.Actions>
           <Button onPress={() => setRename(null)}>Cancel</Button>
@@ -328,7 +330,7 @@ export function ProjectView({ projectId, search, onClose, onChanged }: Props) {
       <Dialog visible={phaseMenu} onDismiss={() => setPhaseMenu(false)} style={{ maxHeight: '88%' }}>
         <Dialog.Title>Phases and requirements</Dialog.Title>
         <Dialog.ScrollArea style={{ paddingHorizontal: 0 }}>
-          <ScrollView contentContainerStyle={{ paddingHorizontal: theme.spacing[4], paddingBottom: theme.spacing[2], gap: theme.spacing[3] }}>
+          <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: theme.spacing[4], paddingBottom: theme.spacing[2], gap: theme.spacing[3] }}>
             <View style={{ gap: theme.spacing[2] }}>
               <Text variant="titleSmall">Switch phase</Text>
               {phases.map((item, index) => <Card key={item.id} mode={item.id === phase?.id ? 'contained' : 'outlined'}
@@ -351,7 +353,7 @@ export function ProjectView({ projectId, search, onClose, onChanged }: Props) {
                   onPress={() => setPhaseId(phases[phaseIndex + 1]?.id ?? null)}>Next phase</Button>
               </View>
               <View style={{ flexDirection: 'row', gap: theme.spacing[2], alignItems: 'flex-end' }}>
-                <TextInput style={{ flex: 1 }} mode="outlined" dense label="New phase name" value={newPhase}
+                <AutoDismissTextInput style={{ flex: 1 }} mode="outlined" dense label="New phase name" value={newPhase}
                   onChangeText={setNewPhase} maxLength={80} disabled={saving} />
                 <Button mode="contained" disabled={saving || !newPhase.trim()} onPress={() => void addPhase(project)}>Add</Button>
               </View>
@@ -381,11 +383,12 @@ export function ProjectView({ projectId, search, onClose, onChanged }: Props) {
                 onChange={(patch) => void guard(updateRequirement(requirement.id, patch))}
                 onDelete={() => void guard(deleteRequirement(requirement.id))} />)}
               <View style={{ flexDirection: 'row', gap: theme.spacing[2], alignItems: 'center' }}>
-                <TextInput style={{ flex: 1 }} mode="outlined" dense label="New requirement" value={newRequirement}
+                <AutoDismissTextInput style={{ flex: 1 }} mode="outlined" dense label="New requirement" value={newRequirement}
                   onChangeText={setNewRequirement} maxLength={200} disabled={saving} />
                 <Button mode="contained" disabled={saving || !newRequirement.trim()} onPress={() => {
                   const title = newRequirement.trim();
                   if (!title) return;
+                  Keyboard.dismiss();
                   setNewRequirement('');
                   void guard(createRequirement(project.id, title));
                 }}>Add</Button>
@@ -423,16 +426,16 @@ function PhaseFields({ phase, disabled, onSave, onDelete }: {
   };
 
   return <View style={{ gap: theme.spacing[2] }}>
-    <TextInput mode="outlined" dense label="Phase name" value={name} onChangeText={setName} maxLength={80}
+    <AutoDismissTextInput mode="outlined" dense label="Phase name" value={name} onChangeText={setName} maxLength={80}
       disabled={disabled} onBlur={commitName} />
-    <TextInput mode="outlined" dense label="Prerequisites" value={prerequisites} onChangeText={setPrerequisites}
+    <AutoDismissTextInput mode="outlined" dense label="Prerequisites" value={prerequisites} onChangeText={setPrerequisites}
       maxLength={300} multiline disabled={disabled} onBlur={() => {
         if (prerequisites !== phase.prerequisites) onSave({ prerequisites });
       }} />
     <View style={{ flexDirection: 'row', gap: theme.spacing[2] }}>
-      <TextInput style={{ flex: 1 }} mode="outlined" dense label="Budget €" keyboardType="decimal-pad" value={budget}
+      <AutoDismissTextInput style={{ flex: 1 }} mode="outlined" dense label="Budget €" keyboardType="decimal-pad" value={budget}
         onChangeText={setBudget} maxLength={10} disabled={disabled} onBlur={() => commitNumber('budgetEur', budget, setBudget)} />
-      <TextInput style={{ flex: 1 }} mode="outlined" dense label="Spent €" keyboardType="decimal-pad" value={spend}
+      <AutoDismissTextInput style={{ flex: 1 }} mode="outlined" dense label="Spent €" keyboardType="decimal-pad" value={spend}
         onChangeText={setSpend} maxLength={10} disabled={disabled} onBlur={() => commitNumber('spendEur', spend, setSpend)} />
     </View>
     {onDelete && <Button compact icon="trash-can-outline" textColor={theme.colors.error} disabled={disabled}
@@ -463,17 +466,17 @@ function RequirementCard({ requirement, disabled, onChange, onDelete }: {
         <Checkbox.Android status={requirement.done ? 'checked' : 'unchecked'} disabled={disabled}
           accessibilityLabel={`${requirement.done ? 'Mark not implemented' : 'Mark implemented'}: ${requirement.title}`}
           onPress={() => onChange({ done: !requirement.done })} />
-        <TextInput style={{ flex: 1 }} dense mode="flat" value={title} onChangeText={setTitle}
+        <AutoDismissTextInput style={{ flex: 1 }} dense mode="flat" value={title} onChangeText={setTitle}
           onBlur={() => commit('title', title)} maxLength={200} disabled={disabled}
           accessibilityLabel="Requirement title" />
         <IconButton icon="delete-outline" accessibilityLabel={`Delete requirement ${requirement.title}`} disabled={disabled} onPress={onDelete} />
       </View>
       <View style={{ flexDirection: 'row', gap: theme.spacing[2] }}>
-        <TextInput style={{ flex: 1 }} dense mode="outlined" label="Value" keyboardType="number-pad" value={value}
+        <AutoDismissTextInput style={{ flex: 1 }} dense mode="outlined" label="Value" keyboardType="number-pad" value={value}
           onChangeText={setValue} onBlur={() => commit('value', value)} maxLength={2} disabled={disabled} />
-        <TextInput style={{ flex: 1 }} dense mode="outlined" label="Difficulty" keyboardType="number-pad" value={difficulty}
+        <AutoDismissTextInput style={{ flex: 1 }} dense mode="outlined" label="Difficulty" keyboardType="number-pad" value={difficulty}
           onChangeText={setDifficulty} onBlur={() => commit('difficulty', difficulty)} maxLength={2} disabled={disabled} />
-        <TextInput style={{ flex: 1 }} dense mode="outlined" label="Price €" keyboardType="decimal-pad" value={price}
+        <AutoDismissTextInput style={{ flex: 1 }} dense mode="outlined" label="Price €" keyboardType="decimal-pad" value={price}
           onChangeText={setPrice} onBlur={() => commit('priceEur', price)} maxLength={10} disabled={disabled} />
       </View>
     </Card.Content>

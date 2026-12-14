@@ -1,7 +1,9 @@
-import { applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, hasPendingNotes, setCloudEnabled } from '../database/cloud-sync';
+import { applyRemotePage, applyRemoteProjectPage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, getPendingProjectEntities, hasPendingNotes, hasPendingProjectEntities, setCloudEnabled } from '../database/cloud-sync';
 import { notifyNotesChanged } from '../services/note-events';
 import { CloudHttpError, CloudResponseLimitError, cloudRequest } from './transport';
 import { isRecord, parseRemoteNote, UUID } from './validation';
+import { parseRemoteEntity } from './project-validation';
+import type { PendingEntity, RemoteEntity } from './project-sync-model';
 import { readCustomSession, readRefreshToken, removeCustomSession, removeRefreshToken, storeCustomSession, storeRefreshToken } from './session-storage';
 import type { PendingNote, RemoteNote } from './sync-model';
 import { parseCustomCloud, SEED_CLOUD_ORIGIN, type CustomCloud } from './network-policy';
@@ -258,6 +260,69 @@ export class SeedCloudClient {
       // Bound one run so a large notebook cannot monopolize the JS thread.
       for (let round = 0; round < 64 && allowed(); round++) {
         this.again = false;
+        // Sync project structure first so note.projectPhaseId references resolve.
+        const pendingProjects = (await getPendingProjectEntities()).slice(0, this.pushLimit);
+        if (!allowed()) return;
+        if (pendingProjects.length) {
+          let value: unknown;
+          try {
+            value = await this.authorized('/rest/v1/rpc/pomelo_project_sync_push', {
+              p_changes: pendingProjects.map((entry) => ({ expected_revision: entry.baseRevision, entity: entry.entity })),
+            });
+          } catch (error) {
+            if (error instanceof CloudResponseLimitError && this.pushLimit > 1) { this.pushLimit = Math.max(1, Math.floor(this.pushLimit / 2)); continue; }
+            throw error;
+          }
+          if (!Array.isArray(value) || value.length !== pendingProjects.length) throw new Error('Invalid project sync acknowledgement.');
+          const seenP = new Set<string>();
+          const acknowledgedP: PendingEntity[] = [];
+          const recordsP: RemoteEntity[] = [];
+          for (const entry of value as unknown[]) {
+            if (!isRecord(entry) || typeof entry.accepted !== 'boolean') throw new Error('Invalid project sync acknowledgement.');
+            if (entry.accepted) {
+              if (typeof entry.uuid !== 'string' || !UUID.test(entry.uuid) || typeof entry.kind !== 'string' || !Number.isSafeInteger(entry.revision) || (entry.revision as number) < 1
+                || seenP.has(`${entry.kind}:${entry.uuid}`)) throw new Error('Invalid project sync acknowledgement.');
+              seenP.add(`${entry.kind}:${entry.uuid}`);
+              const pendingEntry = pendingProjects.find((c) => c.entity.uuid === entry.uuid && c.entity.kind === entry.kind);
+              if (!pendingEntry) throw new Error('Invalid project sync acknowledgement.');
+              acknowledgedP.push(pendingEntry);
+            } else {
+              const record = parseRemoteEntity(entry.record);
+              const key = `${record.entity.kind}:${record.entity.uuid}`;
+              if (seenP.has(key) || !pendingProjects.some((c) => c.entity.uuid === record.entity.uuid && c.entity.kind === record.entity.kind)) throw new Error('Invalid project sync acknowledgement.');
+              seenP.add(key);
+              recordsP.push(record);
+            }
+          }
+          if (seenP.size !== pendingProjects.length) throw new Error('Invalid project sync acknowledgement.');
+          if (await applyRemoteProjectPage(owner, recordsP, undefined, acknowledgedP, allowed)) notifyNotesChanged('cloud');
+          if (!allowed()) return;
+          if (acknowledgedP.length < pendingProjects.length || await hasPendingProjectEntities()) this.again = true;
+          continue;
+        }
+        const projectState = await getCloudState();
+        if (!allowed()) return;
+        if (projectState.owner !== owner) throw new Error('Cloud access changed. Sync stopped.');
+        const projectPage = await this.authorized('/rest/v1/rpc/pomelo_project_sync_pull', { p_cursor: projectState.projectCursor ?? 0 });
+        if (!isRecord(projectPage) || !Array.isArray(projectPage.records) || projectPage.records.length > 32
+          || !Number.isSafeInteger(projectPage.cursor) || Number(projectPage.cursor) < (projectState.projectCursor ?? 0) || typeof projectPage.more !== 'boolean') {
+          throw new Error('Invalid project sync page.');
+        }
+        const projectRecords: RemoteEntity[] = (projectPage.records as unknown[]).map(parseRemoteEntity);
+        const seenProjectIds = new Set<string>();
+        let previousProject = projectState.projectCursor ?? 0;
+        for (const record of projectRecords) {
+          const key = `${record.entity.kind}:${record.entity.uuid}`;
+          if (record.revision <= previousProject || record.revision > Number(projectPage.cursor) || seenProjectIds.has(key)) throw new Error('Invalid project sync ordering.');
+          seenProjectIds.add(key);
+          previousProject = record.revision;
+        }
+        if (projectPage.more && (!projectRecords.length || Number(projectPage.cursor) <= (projectState.projectCursor ?? 0))) throw new Error('Invalid project sync cursor.');
+        if (!allowed()) return;
+        if (await applyRemoteProjectPage(owner, projectRecords, Number(projectPage.cursor), [], allowed)) notifyNotesChanged('cloud');
+        if (!allowed()) return;
+        if (projectPage.more || this.again || await hasPendingProjectEntities()) { this.again = true; continue; }
+
         const pending = (await getPendingNotes()).slice(0, this.pushLimit);
         if (!allowed()) return;
         if (pending.length) {

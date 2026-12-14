@@ -19,10 +19,17 @@ it('moves a parent and its children together and only reorders children among si
 
 it('indents one level, outdents without taking unrelated siblings, and does not split a group on Enter', () => {
   expect(changeIndent(items, 'a', true)).toBe(items);
-  expect(changeIndent(items, 'b', true)).toBe(items);
   expect(changeIndent(items, 'c', true).at(-1)?.indented).toBe(true);
   expect(ids(changeIndent(items, 'a1', false))).toEqual(['a', 'a2', 'a1', 'b', 'b1', 'c']);
-  expect(ids(insertItemAfter(items, 'a', 'new'))).toEqual(['a', 'a1', 'a2', 'new', 'b', 'b1', 'c']);
+  expect(ids(insertItemAfter(items, 'a', 'new'))).toEqual(['a', 'new', 'a1', 'a2', 'b', 'b1', 'c']);
+  expect(ids(insertItemAfter(items, 'c', 'new'))).toEqual(['a', 'a1', 'a2', 'b', 'b1', 'c', 'new']);
+});
+
+it('lets one parent hold any number of sub items', () => {
+  const grouped = changeIndent(changeIndent(items, 'b', true), 'c', true);
+  expect(ids(grouped)).toEqual(ids(items));
+  expect(grouped.filter((row) => row.indented).map((row) => row.id)).toEqual(['a1', 'a2', 'b', 'b1', 'c']);
+  expect(ids(changeIndent(grouped, 'b', false))).toEqual(['a', 'a1', 'a2', 'b1', 'c', 'b']);
 });
 
 it('checks a group together and promotes a child if its parent is removed', () => {

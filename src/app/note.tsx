@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, BackHandler, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Animated, AppState, BackHandler, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
-import { ActivityIndicator, Button, Checkbox, Dialog, IconButton, Menu, Portal, Text } from 'react-native-paper';
+import { ActivityIndicator, Button, Checkbox, Dialog, IconButton, Portal, Text } from 'react-native-paper';
 import { NoteEditorFrame } from '../components/note-editor-frame';
+import { AutoDismissTextInput } from '../components/auto-dismiss-text-input';
+import { WrappingTextInput } from '../components/wrapping-text-input';
 import { getNote, saveNoteDraft, setNoteTrashed } from '../database/notes';
 import { getLabels } from '../database/labels';
 import { NOTE_LIMITS, type ChecklistItem, type Label, type Note, type NoteInput, type TextFormat } from '../models/note';
 import { NoteAutosave, type SaveStatus } from '../services/note-autosave';
+import { NoteHistory, type EditorDraft } from '../services/note-history';
 import { useAppTheme } from '../theme';
 import { backgroundColor, backgroundImage, defaultImageOpacity, localImageOptions, withImageOpacity } from '../theme/backgrounds';
 import { importBackground } from '../integrations/local-images';
 import { changeIndent, checklistGroupEnd, deleteCompleted, insertItemAfter, moveChecklistGroup, removeChecklistItem, setGroupDone, splitChecklist, uncheckAll, updateItem } from '../services/checklist-service';
+import type { ChecklistDragLimits } from '../services/checklist-drag';
+import { showChecklistItemActions } from '../services/checklist-item-actions';
 import { ChecklistDragHandle } from '../components/checklist-drag-handle';
 import { textFormatStyle } from '../services/text-format';
+import { editorTextStyle } from '../services/editor-text-scale';
 import { prefersLightInk } from '../services/color-picker';
 import { lightColors } from '../theme/tokens/colors';
 import { paragraphFormat } from '../services/note-paragraphs';
@@ -97,6 +103,9 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
   const { title, body, kind, items, background } = draft;
   const [doneOpen, setDoneOpen] = useState(false);
   const [focusItem, setFocusItem] = useState<string | null>(null);
+  const [hoverItem, setHoverItem] = useState<string | null>(null);
+  const actionItem = useRef<string | null>(null);
+  const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [field, setField] = useState(newKind === 'checklist' || note?.kind === 'checklist' ? 'title' : 'paragraph:0');
   const [formatOpen, setFormatOpen] = useState(false);
   const [colorOpen, setColorOpen] = useState<'text' | 'background' | null>(null);
@@ -110,12 +119,31 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     void getLabels().then((rows) => { if (active) setLabels(rows); }).catch(() => undefined);
     return () => { active = false; };
   }, [assignedLabelId]);
-  const [itemMenu, setItemMenu] = useState<string | null>(null);
   const [dragItem, setDragItem] = useState<string | null>(null);
   const [dragOffset] = useState(() => new Animated.ValueXY());
   const itemLayouts = useRef(new Map<string, { y: number; height: number }>());
+  const checklistScroll = useRef<ScrollView>(null);
   const [menu, setMenu] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [moreMounted, setMoreMounted] = useState(false);
+  const [moreOverlayOpacity] = useState(() => new Animated.Value(0));
+  const [moreSheetOffset] = useState(() => new Animated.Value(320));
+  const openMore = useCallback(() => {
+    setMoreMounted(true);
+
+    moreOverlayOpacity.setValue(0);
+    moreSheetOffset.setValue(320);
+    Animated.parallel([
+      Animated.timing(moreOverlayOpacity, { toValue: 1, duration: 180, useNativeDriver: true }),
+      Animated.timing(moreSheetOffset, { toValue: 0, duration: 220, useNativeDriver: true }),
+    ]).start();
+  }, [moreOverlayOpacity, moreSheetOffset]);
+  const closeMore = useCallback(() => {
+
+    Animated.parallel([
+      Animated.timing(moreOverlayOpacity, { toValue: 0, duration: 160, useNativeDriver: true }),
+      Animated.timing(moreSheetOffset, { toValue: 320, duration: 180, useNativeDriver: true }),
+    ]).start(({ finished }) => { if (finished) setMoreMounted(false); });
+  }, [moreOverlayOpacity, moreSheetOffset]);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [action, setAction] = useState<'items' | 'note' | null>(null);
   const [status, setStatus] = useState<SaveStatus>(note ? 'saved' : 'idle');
@@ -132,6 +160,15 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     setStatus(next);
     setError(shared && next === 'error' ? 'Could not save your shared edit. Another edit or a connection problem may have interrupted it. Your unsaved text is still here.' : message ?? null);
   }));
+  const [history] = useState(() => new NoteHistory());
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const syncHistory = useCallback(() => {
+    setCanUndo(history.canUndo);
+    setCanRedo(history.canRedo);
+  }, [history]);
+
+
   const shareId = shared?.id;
   useEffect(() => {
     if (!shareId || !sharedSession) return;
@@ -154,11 +191,13 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
           workspace: current.workspace ?? 'personal', projectPhaseId: current.projectPhaseId ?? null, projectDefault: current.projectDefault ?? false };
         latest.current = fields as Required<NoteInput>;
         setDraft(fields as Required<NoteInput>);
+        history.reset();
+        syncHistory();
       } catch { if (live) setShareUnavailable(true); }
       finally { polling = false; }
     }, 5000);
     return () => { live = false; clearInterval(timer); };
-  }, [client, shareId, sharedSession, autosave]);
+  }, [client, shareId, sharedSession, autosave, history, syncHistory]);
   const ownedId = !shared ? note?.uuid : undefined;
   useEffect(() => {
     if (!ownedId) return;
@@ -172,26 +211,46 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
           workspace: current.workspace ?? 'personal', projectPhaseId: current.projectPhaseId ?? null, projectDefault: current.projectDefault ?? false };
         latest.current = fields as Required<NoteInput>;
         setDraft(fields as Required<NoteInput>);
+        history.reset();
+        syncHistory();
       }).catch(() => undefined);
     });
     return () => { live = false; off(); };
-  }, [ownedId, autosave]);
-  const edit = (changes: Partial<Required<NoteInput>>) => {
+  }, [ownedId, autosave, history, syncHistory]);
+  const edit = (changes: Partial<Required<NoteInput>>, key = 'edit', group = false) => {
     if (leaving.current || disabled) return;
+    history.record(latest.current, key, group);
     latest.current = { ...latest.current, ...changes };
     setDraft(latest.current);
     autosave.edit(latest.current);
+    syncHistory();
   };
-  const setItems = (change: (current: ChecklistItem[]) => ChecklistItem[]) => {
+  const applyRevision = (next: EditorDraft | null) => {
+    if (!next || leaving.current || disabled) return;
+    Keyboard.dismiss();
+    latest.current = next;
+    setDraft(next);
+    autosave.edit(next);
+    syncHistory();
+  };
+  const undoEdit = () => {
+    if (leaving.current || disabled) return;
+    applyRevision(history.undo(latest.current));
+  };
+  const redoEdit = () => {
+    if (leaving.current || disabled) return;
+    applyRevision(history.redo(latest.current));
+  };
+  const setItems = (change: (current: ChecklistItem[]) => ChecklistItem[], key = 'items', group = false) => {
     const items = change(latest.current.items);
     if (items === latest.current.items) return;
     const ids = new Set(items.map((item) => `item:${item.id}`));
     const formats = Object.fromEntries(Object.entries(latest.current.formats)
       .filter(([key]) => !key.startsWith('item:') || ids.has(key)));
     if (field.startsWith('item:') && !ids.has(field)) setField('title');
-    edit({ items, formats });
+    edit({ items, formats }, key, group);
   };
-  const setBackground = (value: string) => edit({ background: value });
+  const setBackground = (value: string, key = 'background') => edit({ background: value }, key);
 
   const finish = useCallback(async (exit: () => void, remove = false) => {
     if (leaving.current) return;
@@ -222,6 +281,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     if (Platform.OS === 'web') window.addEventListener('pagehide', hide);
     return () => {
       back.remove(); app.remove();
+      if (blurTimer.current) clearTimeout(blurTimer.current);
       if (Platform.OS === 'web') window.removeEventListener('pagehide', hide);
       hide();
     };
@@ -241,7 +301,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
   const hint = ink;
   const format = field.startsWith('paragraph:') ? paragraphFormat(draft.formats, Number(field.slice(10))) : draft.formats[field];
   const setFormat = (change: Partial<TextFormat>) => {
-    edit({ formats: { ...latest.current.formats, [field]: { ...format, ...change } } });
+    edit({ formats: { ...latest.current.formats, [field]: { ...format, ...change } } }, `format:${field}`);
   };
   const { active, done } = splitChecklist(items);
   const selectedLabel = labels.find((label) => label.id === assignedLabelId);
@@ -250,71 +310,100 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
   const dragStart = dragItem === null ? -1 : groups.get(dragItem) ?? -1;
   const dragEnd = dragStart < 0 ? -1 : items[dragStart].indented ? dragStart + 1 : checklistGroupEnd(items, dragStart);
   const itemKey = (id: string) => `item:${id}`;
-  const moveInGroup = (item: ChecklistItem, section: ChecklistItem[], direction: number) => {
-    const index = section.findIndex((entry) => entry.id === item.id);
-    const target = direction === 1 && !item.indented ? checklistGroupEnd(section, index) : index + direction;
-    if (section[target]) setItems((previous) => moveChecklistGroup(previous, item.id, section[target].id));
-  };
   const renderItem = (item: ChecklistItem, section: ChecklistItem[]) => {
     const index = groups.get(item.id) ?? -1;
     const dragging = index >= dragStart && index < dragEnd;
-    return <Animated.View key={item.id}
+    const actionsVisible = showChecklistItemActions(field, hoverItem, item.id, Platform.OS === 'web');
+    const dragContext = () => {
+      const centers = section.map((entry) => itemLayouts.current.get(entry.id))
+        .filter((layout): layout is { y: number; height: number } => !!layout)
+        .map((layout) => layout.y + layout.height / 2);
+      const start = itemLayouts.current.get(item.id);
+      const center = start ? start.y + start.height / 2 : centers[0] ?? 0;
+      const limits: ChecklistDragLimits = {
+        indent: theme.spacing[8],
+        minY: centers.length ? Math.min(...centers) - center : 0,
+        maxY: centers.length ? Math.max(...centers) - center : 0,
+        canIndent: !item.indented,
+        canOutdent: !!item.indented,
+      };
+      return { start, center, limits };
+    };
+    return <Pressable key={item.id} focusable={false}
+    onHoverIn={() => setHoverItem(item.id)}
+    onHoverOut={() => setHoverItem((current) => current === item.id ? null : current)}>
+    <Animated.View
     onLayout={({ nativeEvent: { layout } }) => itemLayouts.current.set(item.id, layout)}
-    style={[styles.row,
+    style={[styles.itemRow,
       dragging && { zIndex: 2, backgroundColor: surface, transform: dragOffset.getTranslateTransform() }]}>
-    <ChecklistDragHandle disabled={disabled} color={hint} indented={!!item.indented}
-      offset={dragOffset} onStart={() => setDragItem(item.id)} onEnd={(delta) => {
+    <View style={styles.itemControl}>
+      <ChecklistDragHandle disabled={disabled} color={hint} indented={!!item.indented} getLimits={() => dragContext().limits}
+      offset={dragOffset} onStart={() => setDragItem(item.id)} onEnd={(state) => {
         setDragItem(null);
-        const horizontal = Math.abs(delta.x) >= 24 && Math.abs(delta.x) > Math.abs(delta.y) * 1.2;
-        if (horizontal) {
-          if (delta.x > 0 && !item.indented) setItems((previous) => changeIndent(previous, item.id, true));
-          if (delta.x < 0 && item.indented) setItems((previous) => changeIndent(previous, item.id, false));
+        if (state.axis === 'horizontal') {
+          if (state.offset.x > 0) setItems((previous) => changeIndent(previous, item.id, true), `indent:${item.id}`);
+          if (state.offset.x < 0) setItems((previous) => changeIndent(previous, item.id, false), `outdent:${item.id}`);
           return;
         }
-        const index = section.findIndex((entry) => entry.id === item.id);
-        const start = itemLayouts.current.get(item.id);
-        if (!start || index < 0 || Math.abs(delta.y) < 8) return;
-        const y = start.y + start.height / 2 + delta.y;
+        const { start, center } = dragContext();
+        if (state.axis !== 'vertical' || !start || index < 0 || Math.abs(state.offset.y) < 1) return;
+        const y = center + state.offset.y;
         let closest = index;
-        let distance = Math.abs(delta.y);
+        let distance = Math.abs(state.offset.y);
         section.forEach((entry, target) => {
           const layout = itemLayouts.current.get(entry.id);
           if (!layout) return;
           const gap = Math.abs(y - layout.y - layout.height / 2);
           if (gap < distance) { distance = gap; closest = target; }
         });
-        if (closest !== index) setItems((previous) => moveChecklistGroup(previous, item.id, section[closest].id));
+        if (closest !== index) setItems((previous) => moveChecklistGroup(previous, item.id, section[closest].id), `move:${item.id}`);
       }} />
-    <Checkbox.Android status={item.done ? 'checked' : 'unchecked'} disabled={disabled} color={ink} uncheckedColor={hint}
-      accessibilityLabel={`${item.done ? 'Uncheck' : 'Check'} ${item.text || 'empty item'}`}
-       onPress={() => setItems((previous) => setGroupDone(previous, item.id, !item.done))} />
-    <TextInput placeholder="List item" accessibilityLabel="Checklist item" underlineColorAndroid="transparent"
-      autoFocus={focusItem === item.id} onFocus={() => { setFocusItem(null); setField(itemKey(item.id)); }}
+    </View>
+    <View style={styles.itemControl}>
+      <Checkbox.Android status={item.done ? 'checked' : 'unchecked'} disabled={disabled} color={ink} uncheckedColor={hint}
+        accessibilityLabel={`${item.done ? 'Uncheck' : 'Check'} ${item.text || 'empty item'}`}
+        onPress={() => setItems((previous) => setGroupDone(previous, item.id, !item.done), `check:${item.id}`)} />
+    </View>
+    <WrappingTextInput placeholder="List item" accessibilityLabel="Checklist item" underlineColorAndroid="transparent"
+      autoFocus={focusItem === item.id} onFocus={() => {
+        if (blurTimer.current) clearTimeout(blurTimer.current);
+        blurTimer.current = null;
+        setFocusItem(null); setField(itemKey(item.id));
+        const layout = itemLayouts.current.get(item.id);
+        if (layout) checklistScroll.current?.scrollTo({ y: Math.max(0, layout.y - theme.spacing[8]), animated: true });
+      }}
+      onBlur={() => {
+        const key = itemKey(item.id);
+        if (blurTimer.current) clearTimeout(blurTimer.current);
+        blurTimer.current = setTimeout(() => {
+          if (actionItem.current === item.id) return;
+          setField((current) => current === key ? 'title' : current);
+        }, 100);
+      }}
       onSubmitEditing={() => {
         if (latest.current.items.length >= 500) return;
         const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        setItems((previous) => insertItemAfter(previous, item.id, id));
+        setItems((previous) => insertItemAfter(previous, item.id, id), `add:${item.id}`);
         setFocusItem(id);
       }} submitBehavior="submit" returnKeyType="next"
       placeholderTextColor={hint} value={item.text} maxLength={1000} editable={!disabled}
-      onChangeText={(text) => setItems((previous) => updateItem(previous, item.id, { text }))}
-       style={[theme.fonts.bodyLarge, styles.item, textFormatStyle(draft.formats[itemKey(item.id)], ink, item.done)]} />
-    <Menu visible={itemMenu === item.id} onDismiss={() => setItemMenu(null)} anchor={
-      <IconButton icon="dots-vertical" iconColor={hint} accessibilityLabel={`Options for ${item.text || 'empty item'}`}
-        disabled={disabled} onPress={() => setItemMenu(item.id)} />
-    }>
-      <Menu.Item title={item.indented ? 'Outdent item' : 'Indent item'} onPress={() => {
-        setItemMenu(null);
-         setItems((previous) => changeIndent(previous, item.id, !item.indented));
-      }} />
-       <Menu.Item title="Move item up" onPress={() => { setItemMenu(null); moveInGroup(item, section, -1); }} />
-       <Menu.Item title="Move item down" onPress={() => { setItemMenu(null); moveInGroup(item, section, 1); }} />
-      <Menu.Item title="Delete item" onPress={() => {
-        setItemMenu(null);
-         setItems((previous) => removeChecklistItem(previous, item.id));
-      }} />
-    </Menu>
-   </Animated.View>;
+      onChangeText={(text) => setItems((previous) => updateItem(previous, item.id, { text }), itemKey(item.id), true)}
+       style={[theme.fonts.bodyLarge, styles.item, textFormatStyle(draft.formats[itemKey(item.id)], ink, item.done),
+         editorTextStyle([theme.fonts.bodyLarge, textFormatStyle(draft.formats[itemKey(item.id)], ink, item.done)])]} />
+    <View style={styles.itemAction}>
+      {actionsVisible && <IconButton icon="close" iconColor={hint} accessibilityLabel={`Delete item ${item.text || 'empty item'}`}
+        disabled={disabled} onPressIn={() => {
+          if (blurTimer.current) clearTimeout(blurTimer.current);
+          actionItem.current = item.id;
+        }} onPress={() => {
+          actionItem.current = null;
+          Keyboard.dismiss();
+          setItems((previous) => removeChecklistItem(previous, item.id), `delete:${item.id}`);
+          setField('title');
+        }} />}
+    </View>
+   </Animated.View>
+    </Pressable>;
   };
 
   if (shared && shareUnavailable) return <NoteEditorFrame onClose={() => {
@@ -335,33 +424,31 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
           <View style={styles.fill} />
           {!shared && autosave.uuid && <IconButton icon={isPinned ? 'pin' : 'pin-outline'} iconColor={ink} accessibilityLabel={isPinned ? 'Unpin note' : 'Pin note'}
             disabled={disabled} onPress={async () => { try { const { setNoteFlag } = await import('../database/notes'); await setNoteFlag(autosave.uuid!, 'pinned', !isPinned); setIsPinned(!isPinned); } catch { setError('Could not update pin.'); } }} style={styles.roundedSquare} />}
-          {!shared && cloud.client.canShare && <IconButton icon="account-multiple-plus-outline" iconColor={ink}
-            accessibilityLabel={t('collaborators')} disabled={disabled || !autosave.uuid} onPress={async () => { if (await autosave.flush()) setMembersOpen(true); }}
-            style={styles.roundedSquare} />}
           {!shared && autosave.uuid && <IconButton icon="archive-outline" iconColor={ink} accessibilityLabel={isArchived ? 'Unarchive note' : 'Archive note'}
             disabled={disabled} onPress={async () => { try { const { setNoteFlag } = await import('../database/notes'); await setNoteFlag(autosave.uuid!, 'archived', !isArchived); setIsArchived(!isArchived); } catch { setError('Could not update archive.'); } }} style={styles.roundedSquare} />}
        </View>
-       <View style={{ paddingHorizontal: theme.spacing[4], marginTop: theme.spacing[7] }}>
+       <View style={{ paddingHorizontal: theme.spacing[4], marginTop: theme.spacing[4] }}>
          <TextInput placeholder={t('title')} accessibilityLabel={t('title')} underlineColorAndroid="transparent"
              onFocus={() => setField('title')}
-             placeholderTextColor={hint} style={[theme.fonts.headlineSmall, styles.field, textFormatStyle(draft.formats.title, ink)]}
-            value={title} onChangeText={(text) => edit({ title: text })} maxLength={NOTE_LIMITS.title} editable={!disabled} />
+             placeholderTextColor={hint} style={[theme.fonts.headlineSmall, styles.field, textFormatStyle(draft.formats.title, ink),
+                editorTextStyle([theme.fonts.headlineSmall, textFormatStyle(draft.formats.title, ink)])]}
+            value={title} onChangeText={(text) => edit({ title: text }, 'title', true)} maxLength={NOTE_LIMITS.title} editable={!disabled} />
        </View>
        <View style={styles.fill}>
           {kind === 'checklist' ?
-          <ScrollView scrollEnabled={!dragItem} keyboardShouldPersistTaps="always" contentContainerStyle={{
+          <ScrollView ref={checklistScroll} scrollEnabled={!dragItem} keyboardShouldPersistTaps="always" automaticallyAdjustKeyboardInsets contentContainerStyle={{
             flexGrow: 1, paddingHorizontal: theme.spacing[3], paddingVertical: theme.spacing[2], gap: theme.spacing[3],
          }}>
-              <View>{active.map((item) => renderItem(item, active))}</View>
+              <View style={{ gap: theme.spacing[6] * 0.75 }}>{active.map((item) => renderItem(item, active))}</View>
             <Button icon="plus" textColor={ink} style={styles.start} disabled={disabled || items.length >= 500} onPress={() => setItems((previous) => [
               ...previous, { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, text: '', done: false },
-             ])}>{t('addItem')}</Button>
+             ], 'add-item')}>{t('addItem')}</Button>
             {items.some((item) => item.done) && <Button textColor={ink} style={styles.start} icon={doneOpen ? 'chevron-up' : 'chevron-down'} accessibilityLabel="Toggle done items"
               onPress={() => setDoneOpen(!doneOpen)}>Done ({items.filter((item) => item.done).length})</Button>}
-              {doneOpen && <View>{done.map((item) => renderItem(item, done))}</View>}
+              {doneOpen && <View style={{ gap: theme.spacing[6] * 0.75 }}>{done.map((item) => renderItem(item, done))}</View>}
               {labelBadge}
           </ScrollView> : <NoteParagraphEditor body={body} formats={draft.formats} ink={ink} hint={hint} disabled={disabled}
-             footer={labelBadge} onFocus={setField} onEdit={(body, formats) => edit({ body, formats })} />}
+             footer={labelBadge} onFocus={setField} onEdit={(body, formats) => edit({ body, formats }, field, true)} />}
        </View>
        {appearanceOpen && <NoteBackgroundPicker value={background} disabled={disabled} onSelect={setBackground}
          onColor={() => setColorOpen('background')} onImage={() => void pickImage()}
@@ -396,16 +483,20 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
            catch { setError('Could not load labels. Try again.'); }
           }} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />}
          <View style={styles.fill} />
-         {(autosave.uuid || kind === 'checklist') && <IconButton icon="dots-vertical" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="More options" disabled={disabled} onPress={() => setMoreOpen(true)} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />}
+         {(autosave.uuid || kind === 'checklist') && <IconButton icon="dots-vertical" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="More options" disabled={disabled} onPress={openMore} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />}
+         <IconButton icon="undo" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Undo last edit"
+           disabled={disabled || !canUndo} onPress={undoEdit} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
+         <IconButton icon="redo" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Redo undone edit"
+           disabled={disabled || !canRedo} onPress={redoEdit} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
        </View>
         <Portal>
           {membersOpen && autosave.uuid && <CollaboratorsDialog uuid={autosave.uuid} onClose={() => setMembersOpen(false)} />}
          <Dialog visible={labelsOpen} onDismiss={() => setLabelsOpen(false)}>
            <Dialog.Title>Choose a label</Dialog.Title>
            <Dialog.ScrollArea style={{ maxHeight: 300 }}><ScrollView>
-             <Button onPress={() => { edit({ labelId: null }); setLabelsOpen(false); }}>No label</Button>
+             <Button onPress={() => { edit({ labelId: null }, 'label:none'); setLabelsOpen(false); }}>No label</Button>
              {labels.map((label) => <Button key={label.id} icon={draft.labelId === label.id ? 'check' : 'label-outline'}
-               onPress={() => { edit({ labelId: label.id }); setLabelsOpen(false); }}>{label.name}</Button>)}
+               onPress={() => { edit({ labelId: label.id }, `label:${label.id}`); setLabelsOpen(false); }}>{label.name}</Button>)}
            </ScrollView></Dialog.ScrollArea>
          </Dialog>
           {colorOpen && <NoteColorPicker key={colorOpen} title={colorOpen === 'text' ? 'Text color' : 'Background color'}
@@ -421,7 +512,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
             }} />}
           <Dialog visible={opacityInput !== null} onDismiss={() => setOpacityInput(null)}>
             <Dialog.Title>Picture opacity</Dialog.Title>
-            <Dialog.Content><TextInput accessibilityLabel="Picture opacity, 0 to 100 percent" placeholder="0–100%"
+            <Dialog.Content><AutoDismissTextInput accessibilityLabel="Picture opacity, 0 to 100 percent" placeholder="0–100%"
               keyboardType="number-pad" value={opacityInput ?? ''} maxLength={3}
               onChangeText={(value) => setOpacityInput(value.replace(/\D/g, ''))} /></Dialog.Content>
             <Dialog.Actions>
@@ -438,15 +529,19 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
           <Dialog.Actions>
             <Button disabled={disabled} onPress={() => setAction(null)}>Cancel</Button>
             <Button disabled={disabled} onPress={() => {
-              if (action === 'items') { setItems(deleteCompleted); setAction(null); }
+              if (action === 'items') { setItems(deleteCompleted, 'delete-completed'); setAction(null); }
               else { setAction(null); void finish(closeEditor, true); }
              }}>{action === 'items' ? 'Delete' : 'Move to trash'}</Button>
           </Dialog.Actions>
         </Dialog>
       </Portal>
-        <Modal visible={moreOpen} transparent animationType="slide" onRequestClose={() => setMoreOpen(false)}>
-          <Pressable style={styles.sheetBackdrop} onPress={() => setMoreOpen(false)} />
-          <View style={[styles.sheet, { backgroundColor: theme.colors.surface, paddingBottom: (theme.spacing[6] || 24) + 16 }]}>
+        <Modal visible={moreMounted} transparent animationType="none" onRequestClose={closeMore}>
+          <View style={StyleSheet.absoluteFill}>
+            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: moreOverlayOpacity }]}>
+              <View style={styles.sheetBackdrop} />
+            </Animated.View>
+            <Pressable style={StyleSheet.absoluteFill} onPress={closeMore} />
+            <Animated.View style={[styles.sheet, { backgroundColor: theme.colors.surface, paddingBottom: (theme.spacing[6] || 24) + 16, transform: [{ translateY: moreSheetOffset }] }]}>
             <View style={styles.sheetHandle} />
             <Text style={{ paddingHorizontal: theme.spacing[4], paddingTop: theme.spacing[2], paddingBottom: theme.spacing[3], color: theme.colors.onSurfaceVariant }}>
               {(() => {
@@ -454,11 +549,12 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
                 return ts ? `Last edited: ${new Date(ts).toLocaleString()}` : '';
               })()}
             </Text>
-            {kind === 'checklist' && <Button mode="text" icon="checkbox-marked-circle-outline" onPress={() => { setItems(uncheckAll); setMoreOpen(false); }}>Uncheck all items</Button>}
-            {kind === 'checklist' && <Button mode="text" icon="delete-sweep-outline" onPress={() => { setAction('items'); setMoreOpen(false); }}>Delete checked items</Button>}
-            {!shared && !draft.projectPhaseId && <Button mode="text" icon="swap-horizontal" onPress={() => { edit({ workspace: draft.workspace === 'work' ? 'personal' : 'work' }); setMoreOpen(false); }}>{`${t('moveTo')} ${t(draft.workspace === 'work' ? 'personal' : 'work')}`}</Button>}
-            {autosave.uuid && !shared && <Button mode="text" icon="delete-outline" onPress={() => { setAction('note'); setMoreOpen(false); }}>Delete note</Button>}
-            <Button mode="text" icon="magnify" onPress={() => { setMoreOpen(false); setError('Search in note is not available yet.'); }}>Search in note</Button>
+            {kind === 'checklist' && <Button mode="text" icon="checkbox-marked-circle-outline" onPress={() => { closeMore(); setItems(uncheckAll, 'uncheck-all'); }}>Uncheck all items</Button>}
+            {kind === 'checklist' && <Button mode="text" icon="delete-sweep-outline" onPress={() => { closeMore(); setAction('items'); }}>Delete checked items</Button>}
+            {!shared && !draft.projectPhaseId && <Button mode="text" icon="swap-horizontal" onPress={() => { closeMore(); edit({ workspace: draft.workspace === 'work' ? 'personal' : 'work' }, 'workspace'); }}>{`${t('moveTo')} ${t(draft.workspace === 'work' ? 'personal' : 'work')}`}</Button>}
+            {autosave.uuid && !shared && <Button mode="text" icon="delete-outline" onPress={() => { closeMore(); setAction('note'); }}>Delete note</Button>}
+            <Button mode="text" icon="magnify" onPress={() => { closeMore(); setError('Search in note is not available yet.'); }}>Search in note</Button>
+            </Animated.View>
           </View>
         </Modal>
     </NoteEditorFrame>
@@ -468,6 +564,9 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   row: { flexDirection: 'row', alignItems: 'center' },
+  itemRow: { flexDirection: 'row', alignItems: 'flex-start' },
+  itemControl: { height: 24, justifyContent: 'center' },
+  itemAction: { width: 40, height: 24, justifyContent: 'center' },
   field: { padding: 0, outlineWidth: 0 },
   item: { flex: 1, minWidth: 0, paddingVertical: 0, outlineWidth: 0 },
   start: { alignSelf: 'flex-start' },

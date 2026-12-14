@@ -73,7 +73,8 @@ begin
   if jsonb_typeof(n) is distinct from 'object'
     or not (n ?& array['uuid','title','body','pinned','archived','createdAt','updatedAt',
       'deletedAt','kind','items','background','position'])
-    or (select count(*) from jsonb_object_keys(n)) <> 12
+    or (select count(*) from jsonb_object_keys(n)) not between 12 and 15
+    or (n - array['uuid','title','body','pinned','archived','createdAt','updatedAt','deletedAt','kind','items','background','position','workspace','projectPhaseId','projectDefault'] <> '{}'::jsonb)
     or octet_length(n::text) > 1400000
     or jsonb_typeof(n->'uuid') <> 'string'
     or (n->>'uuid') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
@@ -86,6 +87,9 @@ begin
     or jsonb_typeof(n->'position') <> 'number'
     or abs((n->>'position')::numeric) > 1e300
     or jsonb_typeof(n->'items') <> 'array' or jsonb_array_length(n->'items') > 500
+    or ((n ? 'workspace') and (jsonb_typeof(n->'workspace') <> 'string' or n->>'workspace' not in ('personal','work')))
+    or ((n ? 'projectPhaseId') and (n->'projectPhaseId' <> 'null'::jsonb and (jsonb_typeof(n->'projectPhaseId') <> 'string' or (n->>'projectPhaseId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')))
+    or ((n ? 'projectDefault') and jsonb_typeof(n->'projectDefault') <> 'boolean')
   then return false; end if;
   foreach stamp in array array['createdAt','updatedAt','deletedAt'] loop
     if stamp = 'deletedAt' and n->stamp = 'null'::jsonb then continue; end if;

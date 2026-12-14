@@ -20,14 +20,14 @@ export function NoteBackgroundPicker({ value, disabled, onSelect, onColor, onIma
       }]}>{child}</Pressable>;
   return <View style={{ paddingHorizontal: theme.spacing[3], paddingVertical: theme.spacing[1], backgroundColor: theme.colors.surface }}>
     <Text variant="labelLarge">Color</Text>
-    <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={contents}>
+    <ScrollView horizontal automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="always" contentContainerStyle={contents}>
       {Object.entries(backgrounds).map(([id, color]) => swatch(color.label, id === value,
         () => onSelect(id), null, id === 'default' ? theme.colors.surface : color.color))}
       {swatch('Custom color', value.startsWith('#'), onColor, <Icon source="palette-outline" size={22} />)}
     </ScrollView>
     <Text variant="labelLarge">Picture</Text>
-    <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={contents}>
-      {Object.entries(imageBackgrounds).map(([id, source]) => swatch(`${id} picture`, id === value,
+    <ScrollView horizontal automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="always" contentContainerStyle={contents}>
+      {Object.entries(imageBackgrounds).map(([id, source], index) => swatch(`Background ${index + 1}`, id === value,
         () => onSelect(id), <Image source={source} resizeMode="cover" style={styles.picture} />))}
       {swatch('Choose a picture from this device', !!customImage, onImage, customImage ?
         <Image source={{ uri: customImage.uri }} resizeMode="cover" style={styles.picture} /> :

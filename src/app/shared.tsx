@@ -40,7 +40,7 @@ export default function SharedNotesScreen() {
     catch { setError('Could not update the invitation. Please try again.'); }
     finally { setBusy(false); }
   };
-  return <ScrollView contentContainerStyle={{ padding: theme.spacing[4], gap: theme.spacing[2] }}>
+  return <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: theme.spacing[4], gap: theme.spacing[2] }}>
     <Text variant="titleLarge">{t('shared')}</Text>
     {!enabled ? <Text>Sign in to Seed Cloud to use sharing.</Text> : <>
       {entries.length === 0 && <Text>No shared notes or invitations.</Text>}

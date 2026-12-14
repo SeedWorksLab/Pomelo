@@ -10,10 +10,16 @@ export const backgrounds = {
   lemon: { label: 'Lemon', color: pastelColors.lemon },
 } as const;
 
-export const imageBackgrounds = {
+const legacyImageBackgrounds = {
   pomelo: require('../../assets/pomelo-logo.jpg'),
   citrus: require('../../assets/pomelo-banner.png'),
-};
+} as const;
+
+export const imageBackgrounds = {
+  background1: require('../../assets/background1.jpg'),
+  background2: require('../../assets/background2.jpg'),
+  background3: require('../../assets/background3.jpg'),
+} as const;
 
 export function backgroundColor(value: string): string | undefined {
   return Object.hasOwn(backgrounds, value) ? backgrounds[value as keyof typeof backgrounds].color :
@@ -34,6 +40,7 @@ export function localImageOptions(value: string) {
 
 export function backgroundImage(value: string) {
   if (Object.hasOwn(imageBackgrounds, value)) return imageBackgrounds[value as keyof typeof imageBackgrounds];
+  if (Object.hasOwn(legacyImageBackgrounds, value)) return legacyImageBackgrounds[value as keyof typeof legacyImageBackgrounds];
   const local = localImageOptions(value);
   return local ? { uri: local.uri } : undefined;
 }

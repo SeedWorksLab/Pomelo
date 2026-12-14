@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Image, ScrollView, StyleSheet, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { Button, Dialog, IconButton, Text, TextInput } from 'react-native-paper';
+import { AutoDismissTextInput } from './auto-dismiss-text-input';
 import { useAppTheme } from '../theme';
 import { rgbAt, wheelPosition } from '../services/color-picker';
 import { isTextColor } from '../services/text-format';
@@ -29,7 +30,7 @@ export function NoteColorPicker({ title, initial, onApply, onDefault, onClose }:
   return <Dialog visible onDismiss={onClose}>
     <Dialog.Title>{title}</Dialog.Title>
     <Dialog.ScrollArea style={{ maxHeight: height * 0.6 }}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: theme.spacing[2], paddingVertical: theme.spacing[2] }}>
+      <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: theme.spacing[2], paddingVertical: theme.spacing[2] }}>
         <View accessibilityLabel="Color wheel. You can also enter a hex color below."
           onStartShouldSetResponder={() => true} onResponderGrant={pick} onResponderMove={pick}
           onResponderTerminationRequest={() => false}
@@ -49,7 +50,7 @@ export function NoteColorPicker({ title, initial, onApply, onDefault, onClose }:
           <Text>Brightness {Math.round(brightness * 100)}%</Text>
           <IconButton icon="plus" accessibilityLabel="Increase brightness" disabled={brightness >= 1} onPress={() => adjust(0.1)} />
         </View>
-        <TextInput autoCapitalize="characters" autoCorrect={false} label="Hex color" placeholder="#RRGGBB"
+        <AutoDismissTextInput autoCapitalize="characters" autoCorrect={false} label="Hex color" placeholder="#RRGGBB"
           value={hex} onChangeText={(text) => { setHex(text); setPoint(null); }} maxLength={7}
           right={valid ? <TextInput.Icon icon="circle" color={hex} /> : undefined} />
       </ScrollView>

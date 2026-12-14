@@ -33,9 +33,11 @@ export function insertItemAfter(items: ChecklistItem[], id: string, newId: strin
   if (items.length >= 500) return items;
   const index = items.findIndex((item) => item.id === id);
   if (index < 0) return items;
+  const hasChildren = !items[index].indented && !!items[index + 1]?.indented;
+  const child = items[index].indented || hasChildren;
   const next = [...items];
-  const at = items[index].indented ? index + 1 : checklistGroupEnd(items, index);
-  next.splice(at, 0, { id: newId, text: '', done: false, indented: items[index].indented });
+  const at = child ? index + 1 : checklistGroupEnd(items, index);
+  next.splice(at, 0, { id: newId, text: '', done: false, indented: child });
   return next;
 }
 
@@ -71,7 +73,7 @@ export function changeIndent(items: ChecklistItem[], id: string, indented: boole
   const index = items.findIndex((item) => item.id === id);
   if (index < 0 || !!items[index].indented === indented) return items;
   if (indented) {
-    if (index === 0 || items[index + 1]?.indented || parentIndex(items, index - 1) < 0) return items;
+    if (index === 0 || parentIndex(items, index - 1) < 0) return items;
     const parent = items[parentIndex(items, index - 1)];
     if (parent.done !== items[index].done) return items;
     return updateItem(items, id, { indented: true });

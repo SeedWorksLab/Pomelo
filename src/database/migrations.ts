@@ -141,4 +141,50 @@ export const MIGRATIONS = [
         WHERE deleted_at IS NULL AND trashed_at IS NULL;
     `,
   },
+  {
+    id: 8,
+    description: 'Sync journal for projects, phases and requirements',
+    sql: `
+      ALTER TABLE cloud_state ADD COLUMN project_cursor INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE project_phases ADD COLUMN deleted_at TEXT;
+      ALTER TABLE project_requirements ADD COLUMN deleted_at TEXT;
+
+      CREATE TABLE project_sync (
+        kind TEXT NOT NULL CHECK(kind IN ('project','phase','requirement')),
+        uuid TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        synced_version INTEGER NOT NULL DEFAULT 0,
+        remote_revision INTEGER NOT NULL DEFAULT 0,
+        base_json TEXT,
+        PRIMARY KEY(kind, uuid)
+      );
+      CREATE INDEX project_sync_pending ON project_sync(kind, uuid) WHERE version > synced_version;
+
+      INSERT OR IGNORE INTO project_sync(kind, uuid) SELECT 'project', id FROM projects;
+      INSERT OR IGNORE INTO project_sync(kind, uuid) SELECT 'phase', id FROM project_phases;
+      INSERT OR IGNORE INTO project_sync(kind, uuid) SELECT 'requirement', id FROM project_requirements;
+
+      CREATE TRIGGER projects_sync_insert AFTER INSERT ON projects BEGIN
+        INSERT OR IGNORE INTO project_sync(kind, uuid) VALUES ('project', NEW.id);
+      END;
+      CREATE TRIGGER projects_sync_update AFTER UPDATE ON projects BEGIN
+        INSERT OR IGNORE INTO project_sync(kind, uuid) VALUES ('project', NEW.id);
+        UPDATE project_sync SET version = version + 1 WHERE kind = 'project' AND uuid = NEW.id;
+      END;
+      CREATE TRIGGER phases_sync_insert AFTER INSERT ON project_phases BEGIN
+        INSERT OR IGNORE INTO project_sync(kind, uuid) VALUES ('phase', NEW.id);
+      END;
+      CREATE TRIGGER phases_sync_update AFTER UPDATE ON project_phases BEGIN
+        INSERT OR IGNORE INTO project_sync(kind, uuid) VALUES ('phase', NEW.id);
+        UPDATE project_sync SET version = version + 1 WHERE kind = 'phase' AND uuid = NEW.id;
+      END;
+      CREATE TRIGGER requirements_sync_insert AFTER INSERT ON project_requirements BEGIN
+        INSERT OR IGNORE INTO project_sync(kind, uuid) VALUES ('requirement', NEW.id);
+      END;
+      CREATE TRIGGER requirements_sync_update AFTER UPDATE ON project_requirements BEGIN
+        INSERT OR IGNORE INTO project_sync(kind, uuid) VALUES ('requirement', NEW.id);
+        UPDATE project_sync SET version = version + 1 WHERE kind = 'requirement' AND uuid = NEW.id;
+      END;
+    `,
+  },
 ] as const;

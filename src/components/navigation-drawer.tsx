@@ -22,11 +22,12 @@ interface Props {
   onAddProject?: () => void;
   onOpenProject?: (id: string) => void;
   onReparentProject?: (id: string, parentId: string | null) => void;
+  onReorderProject?: (id: string, targetId: string) => void;
   onClose: () => void;
   onSelect: (destination: NoteSection | 'settings') => void;
 }
 
-export function NavigationDrawer({ visible, overlay = false, section, labels, projects = [], onAddLabel, onAddProject, onOpenProject, onReparentProject, onClose, onSelect }: Props) {
+export function NavigationDrawer({ visible, overlay = false, section, labels, projects = [], onAddLabel, onAddProject, onOpenProject, onReparentProject, onReorderProject, onClose, onSelect }: Props) {
   const theme = useAppTheme();
   const { t } = useLanguage();
   const cloud = useCloud();
@@ -93,7 +94,7 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
             </Text>
           </View>}
           <Divider />
-          <ScrollView contentContainerStyle={{ paddingVertical: theme.spacing[4] }}>
+          <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingVertical: theme.spacing[4] }}>
              <Drawer.Item label={t('notes')} icon="note-outline" active={section === 'notes'}
                accessibilityLabel={t('notes')} accessibilityState={{ selected: section === 'notes' }}
               onPress={() => onSelect('notes')} />
@@ -112,26 +113,77 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
               <Text variant="labelLarge">{t('projects')}</Text>
               {onAddProject && <IconButton icon="plus" size={18} accessibilityLabel={t('addProject')} onPress={onAddProject} />}
             </View>
-            {movingProject && <Drawer.Item label="Place at top level" icon="arrow-up-left" onPress={() => { onReparentProject?.(movingProject, null); setMovingProject(null); }} />}
+            {movingProject && (() => {
+              const moving = projects.find((p) => p.id === movingProject);
+              const siblings = projects.filter((p) => (p.parentId ?? null) === (moving?.parentId ?? null));
+              const idx = siblings.findIndex((p) => p.id === movingProject);
+              const canIndent = !!moving && !moving.parentId && !projects.some((p) => p.parentId === moving.id);
+              const canOutdent = !!moving?.parentId;
+              return <View style={{ marginHorizontal: theme.spacing[2], marginBottom: theme.spacing[2], gap: 2 }}>
+                <Text variant="labelSmall" style={{ marginHorizontal: theme.spacing[2], opacity: 0.8 }}>
+                  Moving: {moving?.name || 'Project'}
+                </Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+                  <IconButton icon="arrow-up" accessibilityLabel="Move project up" disabled={idx <= 0} onPress={() => { const t = siblings[idx - 1]; if (t && movingProject) onReorderProject?.(movingProject, t.id); }} />
+                  <IconButton icon="arrow-down" accessibilityLabel="Move project down" disabled={idx < 0 || idx >= siblings.length - 1} onPress={() => { const t = siblings[idx + 1]; if (t && movingProject) onReorderProject?.(movingProject, t.id); }} />
+                  <IconButton icon="format-indent-increase" accessibilityLabel="Indent project" disabled={!canIndent} onPress={() => {
+                    if (!movingProject || idx <= 0) return;
+                    const parent = siblings[idx - 1];
+                    if (parent) { onReparentProject?.(movingProject, parent.id); setMovingProject(null); }
+                  }} />
+                  <IconButton icon="format-indent-decrease" accessibilityLabel="Outdent project" disabled={!canOutdent} onPress={() => { if (movingProject) { onReparentProject?.(movingProject, null); setMovingProject(null); } }} />
+                  <IconButton icon="close" accessibilityLabel="Cancel move" onPress={() => setMovingProject(null)} />
+                </View>
+              </View>;
+            })()}
             {roots.map((project) => {
               const kids = childrenOf(project.id);
               const isCollapsed = !!collapsed[project.id];
+              const moving = movingProject === project.id;
               return <View key={project.id}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 4 }}>
-                  {kids.length > 0 ? <IconButton size={16} icon={isCollapsed ? 'chevron-right' : 'chevron-down'} onPress={() => setCollapsed((c) => ({ ...c, [project.id]: !c[project.id] }))} /> : <View style={{ width: 40 }} />}
-                  <Pressable style={{ flex: 1 }} onLongPress={() => setMovingProject((m) => m === project.id ? null : project.id)} delayLongPress={300}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 4, backgroundColor: moving ? theme.colors.secondaryContainer : undefined, borderRadius: 12, marginHorizontal: 12 }}>
+                  {kids.length > 0 && <IconButton size={18} style={{ margin: 0, marginRight: 2 }} icon={isCollapsed ? 'chevron-right' : 'chevron-down'} accessibilityLabel={isCollapsed ? 'Expand project' : 'Collapse project'} onPress={() => setCollapsed((c) => ({ ...c, [project.id]: !c[project.id] }))} />}
+                  <Pressable style={{ flex: 1 }} onLongPress={() => setMovingProject((m) => m === project.id ? null : project.id)} delayLongPress={250}>
                     <Drawer.Item label={project.name || 'Untitled project'} icon="folder-outline"
+                      style={{ marginHorizontal: 0, marginLeft: 0 }}
                       active={section === `project:${project.id}`}
-                      onPress={() => movingProject && movingProject !== project.id ? (onReparentProject?.(movingProject, project.id), setMovingProject(null)) : onOpenProject?.(project.id)} />
+                      onPress={() => {
+                        if (movingProject && movingProject !== project.id) {
+                          const source = projects.find((p) => p.id === movingProject);
+                          const isChildMove = !!source?.parentId;
+                          if (!isChildMove && source && !childrenOf(source.id).length) {
+                            // Tap a root project while moving a root project: indent under it.
+                            onReparentProject?.(movingProject, project.id);
+                          } else {
+                            onReorderProject?.(movingProject, project.id);
+                          }
+                          setMovingProject(null);
+                          return;
+                        }
+                        onOpenProject?.(project.id);
+                      }} />
                   </Pressable>
+                  <IconButton size={18} icon={moving ? 'close' : 'swap-vertical'} accessibilityLabel={moving ? 'Cancel move' : `Move ${project.name || 'project'}`} onPress={() => setMovingProject((m) => m === project.id ? null : project.id)} />
                 </View>
-                {!isCollapsed && kids.map((child) => <View key={child.id} style={{ paddingLeft: 24, flexDirection: 'row', alignItems: 'center' }}>
-                  <Pressable style={{ flex: 1 }} onLongPress={() => setMovingProject((m) => m === child.id ? null : child.id)} delayLongPress={300}>
-                    <Drawer.Item label={child.name || 'Untitled project'} icon="subdirectory-arrow-right"
-                      active={section === `project:${child.id}`}
-                      onPress={() => movingProject && movingProject !== child.id ? (onReparentProject?.(movingProject, null), setMovingProject(null)) : onOpenProject?.(child.id)} />
-                  </Pressable>
-                </View>)}
+                {!isCollapsed && kids.map((child) => {
+                  const movingChild = movingProject === child.id;
+                  return <View key={child.id} style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 44, paddingRight: 4, backgroundColor: movingChild ? theme.colors.secondaryContainer : undefined, borderRadius: 12, marginRight: 12 }}>
+                    <Pressable style={{ flex: 1 }} onLongPress={() => setMovingProject((m) => m === child.id ? null : child.id)} delayLongPress={250}>
+                      <Drawer.Item label={child.name || 'Untitled project'} icon="subdirectory-arrow-right"
+                        style={{ marginHorizontal: 0 }}
+                        active={section === `project:${child.id}`}
+                        onPress={() => {
+                          if (movingProject && movingProject !== child.id) {
+                            onReorderProject?.(movingProject, child.id);
+                            setMovingProject(null);
+                            return;
+                          }
+                          onOpenProject?.(child.id);
+                        }} />
+                    </Pressable>
+                    <IconButton size={18} icon={movingChild ? 'close' : 'swap-vertical'} accessibilityLabel={movingChild ? 'Cancel move' : `Move ${child.name || 'project'}`} onPress={() => setMovingProject((m) => m === child.id ? null : child.id)} />
+                  </View>;
+                })}
               </View>;
             })}
             <Divider style={{ margin: theme.spacing[4] }} />
