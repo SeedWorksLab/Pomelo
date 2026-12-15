@@ -113,6 +113,50 @@ export async function reorderProject(id: string, targetId: string): Promise<void
   });
 }
 
+export type ProjectDropPlacement = 'before' | 'after' | 'inside';
+
+export async function applyProjectDrop(id: string, targetId: string, placement: ProjectDropPlacement): Promise<void> {
+  return local(async (db) => {
+    if (id === targetId) return;
+    const source = await getProject(id, db);
+    const target = await getProject(targetId, db);
+    if (!source || !target || source.deletedAt || target.deletedAt || target.trashedAt || target.archived) return;
+
+    let parentId: string | null;
+    if (placement === 'inside') {
+      if (target.parentId) throw new Error('A project can only be nested one level deep.');
+      const hasChildren = await db.getFirstAsync<{ id: string }>('SELECT id FROM projects WHERE parent_id = ? AND deleted_at IS NULL LIMIT 1', id);
+      if (hasChildren) throw new Error('A project with sub-projects cannot be nested.');
+      parentId = target.id;
+    } else {
+      parentId = target.parentId ?? null;
+      if (parentId) {
+        const hasChildren = await db.getFirstAsync<{ id: string }>('SELECT id FROM projects WHERE parent_id = ? AND deleted_at IS NULL LIMIT 1', id);
+        if (hasChildren) throw new Error('A project with sub-projects cannot be nested.');
+      }
+    }
+
+    const rows = await db.getAllAsync<{ id: string }>(
+      `SELECT id FROM projects WHERE deleted_at IS NULL AND trashed_at IS NULL AND archived = 0 AND ((parent_id IS NULL AND ? IS NULL) OR parent_id = ?) ORDER BY position ASC, updated_at DESC, id ASC`,
+      parentId, parentId,
+    );
+    const ids = rows.map((row) => row.id).filter((value) => value !== id);
+    if (placement === 'inside') {
+      ids.push(id);
+    } else {
+      const to = ids.indexOf(targetId);
+      if (to < 0) return;
+      ids.splice(placement === 'before' ? to : to + 1, 0, id);
+    }
+
+    const t = now();
+    await db.runAsync('UPDATE projects SET parent_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL', parentId, t, id);
+    for (let i = 0; i < ids.length; i++) {
+      await db.runAsync('UPDATE projects SET position = ?, updated_at = ? WHERE id = ?', i + 1, t, ids[i]);
+    }
+  });
+}
+
 async function projectIdsIncludingChildren(db: SQLiteDatabase, id: string): Promise<string[]> {
   const rows = await db.getAllAsync<{ id: string }>('SELECT id FROM projects WHERE (id = ? OR parent_id = ?) AND deleted_at IS NULL', id, id);
   return rows.map(r => r.id);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
+import { KeyboardAwareScrollView } from '../components/keyboard-aware-scroll-view';
 import { router } from 'expo-router';
 import { Button, List, Text } from 'react-native-paper';
 import { useCloud } from '../cloud/provider';
@@ -40,7 +41,7 @@ export default function SharedNotesScreen() {
     catch { setError('Could not update the invitation. Please try again.'); }
     finally { setBusy(false); }
   };
-  return <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: theme.spacing[4], gap: theme.spacing[2] }}>
+  return <KeyboardAwareScrollView keyboardBottomOffset={32} contentContainerStyle={{ padding: theme.spacing[4], gap: theme.spacing[2], paddingBottom: theme.spacing[10] + theme.spacing[7] }}>
     <Text variant="titleLarge">{t('shared')}</Text>
     {!enabled ? <Text>Sign in to Seed Cloud to use sharing.</Text> : <>
       {entries.length === 0 && <Text>No shared notes or invitations.</Text>}
@@ -53,5 +54,5 @@ export default function SharedNotesScreen() {
       </View>)}
       {!!error && <Text accessibilityLiveRegion="polite">{error}</Text>}
     </>}
-  </ScrollView>;
+  </KeyboardAwareScrollView>;
 }

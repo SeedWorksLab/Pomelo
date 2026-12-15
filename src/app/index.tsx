@@ -13,7 +13,7 @@ import { useNoteDropPreview } from '../components/use-note-drop-preview';
 import { useReducedMotion } from '../components/use-reduced-motion';
 import { eraseTrashedNote, getNotes, moveNote, purgeExpiredTrash, setNoteFlag, setNoteTrashed } from '../database/notes';
 import { createLabel, getLabels } from '../database/labels';
-import { archiveProject, createProject, eraseProject, getArchivedProjects, getProjects, getTrashedProjects, reorderProject, setProjectParent, trashProject } from '../database/projects';
+import { applyProjectDrop, archiveProject, createProject, eraseProject, getArchivedProjects, getProjects, getTrashedProjects, trashProject } from '../database/projects';
 import type { Project } from '../models/project';
 import { NOTE_LIMITS, type Label, type NotePreview, type Workspace } from '../models/note';
 import { useAppTheme } from '../theme';
@@ -202,8 +202,11 @@ export default function NotesScreen() {
     onAddLabel={() => { setLabelName(''); setLabelError(''); setAddingLabel(true); }}
     onAddProject={() => { setProjectName(''); setProjectError(''); setAddingProject(true); }}
     onOpenProject={openProject}
-    onReparentProject={(id, parentId) => { void setProjectParent(id, parentId).then(refreshMeta).catch((e) => setError(e instanceof Error ? e.message : 'Could not move project.')); }}
-    onReorderProject={(id, targetId) => { void reorderProject(id, targetId).then(refreshMeta).catch((e) => setError(e instanceof Error ? e.message : 'Could not reorder project.')); }}
+    onDropProject={(id, targetId, placement) => {
+      void applyProjectDrop(id, targetId, placement)
+        .then(refreshMeta)
+        .catch((e) => setError(e instanceof Error ? e.message : 'Could not move project.'));
+    }}
     onSelect={(destination) => {
       if (destination === 'settings') { setMenu(false); router.push('/settings'); }
       else { setSection(destination); if (overlayDrawer) setMenu(false); }
@@ -226,10 +229,10 @@ export default function NotesScreen() {
             style={{ flex: 1, minWidth: 0, height: 48, backgroundColor: 'transparent' }} inputStyle={{ minHeight: 48 }}
             icon="magnify" elevation={0} />
           {section === 'notes' && wide && <SegmentedButtons value={workspace} onValueChange={(v) => setWorkspace(v as Workspace)}
-            density="small" style={{ flexShrink: 0, marginHorizontal: theme.spacing[2] }}
+            density="small" style={{ flexShrink: 0, marginHorizontal: theme.spacing[2], minWidth: 220 }}
             buttons={[
-              { value: 'personal', label: t('personal') },
-              { value: 'work', label: t('work') },
+              { value: 'personal', label: t('personal'), style: { minWidth: 104 } },
+              { value: 'work', label: t('work'), style: { minWidth: 84 } },
             ]} />}
           <AccountMenu />
       </Appbar.Header>

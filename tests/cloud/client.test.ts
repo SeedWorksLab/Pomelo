@@ -94,6 +94,21 @@ it('leaves pending records untouched when push fails', async () => {
   expect(applyRemotePage).not.toHaveBeenCalled();
   expect(client.getSnapshot().error).toContain('Local edits are safe');
 });
+
+it('continues note sync when project sync RPCs are missing on an older server', async () => {
+  jest.mocked(getPendingNotes).mockResolvedValueOnce([pending]).mockResolvedValue([]);
+  const original = http.getMockImplementation()!;
+  http.mockImplementation((path, body, ...args) => {
+    if (path.endsWith('pomelo_project_sync_pull') || path.endsWith('pomelo_project_sync_push')) {
+      return Promise.reject(new CloudHttpError(404));
+    }
+    return original(path, body, ...args);
+  });
+  await client.signIn('user@example.test', 'secret', true);
+  expect(http.mock.calls.some(([path]) => path.endsWith('pomelo_sync_push'))).toBe(true);
+  expect(http.mock.calls.some(([path]) => path.endsWith('pomelo_sync_pull'))).toBe(true);
+  expect(client.getSnapshot().error).toBe('');
+});
 it('passes the sent snapshot only for accepted writes, not CAS conflicts', async () => {
   jest.mocked(getPendingNotes).mockResolvedValueOnce([pending]).mockResolvedValue([]);
   const original = http.getMockImplementation()!;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, BackHandler, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Animated, AppState, BackHandler, Keyboard, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { ActivityIndicator, Button, Checkbox, Dialog, IconButton, Portal, Text } from 'react-native-paper';
 import { NoteEditorFrame } from '../components/note-editor-frame';
@@ -31,6 +31,7 @@ import { CollaboratorsDialog } from '../components/collaborators-dialog';
 import { useLanguage } from '../theme/language';
 import { onNotesChanged } from '../services/note-events';
 import { NoteLabelBadge } from '../components/note-label-badge';
+import { KeyboardAwareScrollView } from '../components/keyboard-aware-scroll-view';
 
 function closeEditor() {
   if (router.canGoBack()) router.back();
@@ -106,7 +107,25 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
   const [hoverItem, setHoverItem] = useState<string | null>(null);
   const actionItem = useRef<string | null>(null);
   const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const itemInputs = useRef(new Map<string, TextInput>());
   const [field, setField] = useState(newKind === 'checklist' || note?.kind === 'checklist' ? 'title' : 'paragraph:0');
+
+  useEffect(() => {
+    if (!focusItem) return;
+    let cancelled = false;
+    const tryFocus = (tries: number) => {
+      if (cancelled) return;
+      const input = itemInputs.current.get(focusItem);
+      if (input) {
+        input.focus();
+        return;
+      }
+      if (tries < 20) setTimeout(() => requestAnimationFrame(() => tryFocus(tries + 1)), 16);
+    };
+    requestAnimationFrame(() => tryFocus(0));
+    return () => { cancelled = true; };
+  }, [focusItem]);
   const [formatOpen, setFormatOpen] = useState(false);
   const [colorOpen, setColorOpen] = useState<'text' | 'background' | null>(null);
   const [opacityInput, setOpacityInput] = useState<string | null>(null);
@@ -123,13 +142,11 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
   const [dragOffset] = useState(() => new Animated.ValueXY());
   const itemLayouts = useRef(new Map<string, { y: number; height: number }>());
   const checklistScroll = useRef<ScrollView>(null);
-  const [menu, setMenu] = useState(false);
   const [moreMounted, setMoreMounted] = useState(false);
   const [moreOverlayOpacity] = useState(() => new Animated.Value(0));
   const [moreSheetOffset] = useState(() => new Animated.Value(320));
   const openMore = useCallback(() => {
     setMoreMounted(true);
-
     moreOverlayOpacity.setValue(0);
     moreSheetOffset.setValue(320);
     Animated.parallel([
@@ -138,7 +155,6 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     ]).start();
   }, [moreOverlayOpacity, moreSheetOffset]);
   const closeMore = useCallback(() => {
-
     Animated.parallel([
       Animated.timing(moreOverlayOpacity, { toValue: 0, duration: 160, useNativeDriver: true }),
       Animated.timing(moreSheetOffset, { toValue: 320, duration: 180, useNativeDriver: true }),
@@ -275,17 +291,22 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     void finish(() => navigation.dispatch(event.data.action));
   }), [autosave, finish, navigation]);
   useEffect(() => {
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { leave(); return true; });
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (moreMounted) { closeMore(); return true; }
+      leave();
+      return true;
+    });
     const app = AppState.addEventListener('change', (state) => { if (state !== 'active') void autosave.flush(); });
     const hide = () => { void autosave.flush(); };
     if (Platform.OS === 'web') window.addEventListener('pagehide', hide);
     return () => {
       back.remove(); app.remove();
       if (blurTimer.current) clearTimeout(blurTimer.current);
+      if (hoverTimer.current) clearTimeout(hoverTimer.current);
       if (Platform.OS === 'web') window.removeEventListener('pagehide', hide);
       hide();
     };
-  }, [autosave, leave]);
+  }, [autosave, closeMore, leave, moreMounted]);
   const pickImage = async () => {
     if (shared) { setError('Personal pictures aren’t uploaded to shared notes. Choose a built-in picture instead.'); return; }
     try {
@@ -329,9 +350,20 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
       };
       return { start, center, limits };
     };
-    return <Pressable key={item.id} focusable={false}
-    onHoverIn={() => setHoverItem(item.id)}
-    onHoverOut={() => setHoverItem((current) => current === item.id ? null : current)}>
+    return <View key={item.id}
+      {...(Platform.OS === 'web' ? {
+        onPointerEnter: () => {
+        if (hoverTimer.current) clearTimeout(hoverTimer.current);
+        hoverTimer.current = null;
+        setHoverItem(item.id);
+      },
+      onPointerLeave: () => {
+        if (hoverTimer.current) clearTimeout(hoverTimer.current);
+        hoverTimer.current = setTimeout(() => {
+          setHoverItem((current) => current === item.id ? null : current);
+        }, 120);
+      },
+    } : {})}>
     <Animated.View
     onLayout={({ nativeEvent: { layout } }) => itemLayouts.current.set(item.id, layout)}
     style={[styles.itemRow,
@@ -364,7 +396,8 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
         accessibilityLabel={`${item.done ? 'Uncheck' : 'Check'} ${item.text || 'empty item'}`}
         onPress={() => setItems((previous) => setGroupDone(previous, item.id, !item.done), `check:${item.id}`)} />
     </View>
-    <WrappingTextInput placeholder="List item" accessibilityLabel="Checklist item" underlineColorAndroid="transparent"
+    <WrappingTextInput ref={(input) => { if (input) itemInputs.current.set(item.id, input); else itemInputs.current.delete(item.id); }}
+      placeholder="List item" accessibilityLabel="Checklist item" underlineColorAndroid="transparent"
       autoFocus={focusItem === item.id} onFocus={() => {
         if (blurTimer.current) clearTimeout(blurTimer.current);
         blurTimer.current = null;
@@ -391,8 +424,17 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
        style={[theme.fonts.bodyLarge, styles.item, textFormatStyle(draft.formats[itemKey(item.id)], ink, item.done),
          editorTextStyle([theme.fonts.bodyLarge, textFormatStyle(draft.formats[itemKey(item.id)], ink, item.done)])]} />
     <View style={styles.itemAction}>
-      {actionsVisible && <IconButton icon="close" iconColor={hint} accessibilityLabel={`Delete item ${item.text || 'empty item'}`}
-        disabled={disabled} onPressIn={() => {
+      <IconButton icon="close" iconColor={hint} accessibilityLabel={`Delete item ${item.text || 'empty item'}`}
+        disabled={disabled || !actionsVisible}
+        style={{ opacity: actionsVisible ? 1 : 0 }}
+        {...(Platform.OS === 'web' ? {
+          onPointerEnter: () => {
+            if (hoverTimer.current) clearTimeout(hoverTimer.current);
+            hoverTimer.current = null;
+            setHoverItem(item.id);
+          },
+        } : {})}
+        onPressIn={() => {
           if (blurTimer.current) clearTimeout(blurTimer.current);
           actionItem.current = item.id;
         }} onPress={() => {
@@ -400,10 +442,10 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
           Keyboard.dismiss();
           setItems((previous) => removeChecklistItem(previous, item.id), `delete:${item.id}`);
           setField('title');
-        }} />}
+        }} />
     </View>
    </Animated.View>
-    </Pressable>;
+    </View>;
   };
 
   if (shared && shareUnavailable) return <NoteEditorFrame onClose={() => {
@@ -416,7 +458,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
   return (
      <NoteEditorFrame color={surface} image={image} opacity={customImage?.opacity ?? defaultImageOpacity} lightIcons={lightIcons} onClose={() => {
        if (action) setAction(null);
-       else if (menu) setMenu(false);
+       else if (moreMounted) closeMore();
        else leave();
      }}>
         <View style={[styles.row, { paddingHorizontal: theme.spacing[2], paddingVertical: theme.spacing[1], gap: theme.spacing[1] }]}>
@@ -436,7 +478,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
        </View>
        <View style={styles.fill}>
           {kind === 'checklist' ?
-          <ScrollView ref={checklistScroll} scrollEnabled={!dragItem} keyboardShouldPersistTaps="always" automaticallyAdjustKeyboardInsets contentContainerStyle={{
+          <KeyboardAwareScrollView ref={checklistScroll} scrollEnabled={!dragItem} keyboardBottomOffset={32} contentContainerStyle={{
             flexGrow: 1, paddingHorizontal: theme.spacing[3], paddingVertical: theme.spacing[2], gap: theme.spacing[3],
          }}>
               <View style={{ gap: theme.spacing[6] * 0.75 }}>{active.map((item) => renderItem(item, active))}</View>
@@ -447,7 +489,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
               onPress={() => setDoneOpen(!doneOpen)}>Done ({items.filter((item) => item.done).length})</Button>}
               {doneOpen && <View style={{ gap: theme.spacing[6] * 0.75 }}>{done.map((item) => renderItem(item, done))}</View>}
               {labelBadge}
-          </ScrollView> : <NoteParagraphEditor body={body} formats={draft.formats} ink={ink} hint={hint} disabled={disabled}
+          </KeyboardAwareScrollView> : <NoteParagraphEditor body={body} formats={draft.formats} ink={ink} hint={hint} disabled={disabled}
              footer={labelBadge} onFocus={setField} onEdit={(body, formats) => edit({ body, formats }, field, true)} />}
        </View>
        {appearanceOpen && <NoteBackgroundPicker value={background} disabled={disabled} onSelect={setBackground}
@@ -483,11 +525,11 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
            catch { setError('Could not load labels. Try again.'); }
           }} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />}
          <View style={styles.fill} />
-         {(autosave.uuid || kind === 'checklist') && <IconButton icon="dots-vertical" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="More options" disabled={disabled} onPress={openMore} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />}
          <IconButton icon="undo" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Undo last edit"
            disabled={disabled || !canUndo} onPress={undoEdit} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
          <IconButton icon="redo" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Redo undone edit"
            disabled={disabled || !canRedo} onPress={redoEdit} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
+         {(autosave.uuid || kind === 'checklist') && <IconButton icon="dots-vertical" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="More options" disabled={disabled} onPress={openMore} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />}
        </View>
         <Portal>
           {membersOpen && autosave.uuid && <CollaboratorsDialog uuid={autosave.uuid} onClose={() => setMembersOpen(false)} />}
@@ -535,28 +577,28 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
           </Dialog.Actions>
         </Dialog>
       </Portal>
-        <Modal visible={moreMounted} transparent animationType="none" onRequestClose={closeMore}>
-          <View style={StyleSheet.absoluteFill}>
-            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: moreOverlayOpacity }]}>
-              <View style={styles.sheetBackdrop} />
-            </Animated.View>
-            <Pressable style={StyleSheet.absoluteFill} onPress={closeMore} />
+        {moreMounted && <View style={StyleSheet.absoluteFill}>
+          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: moreOverlayOpacity }]}>
+            <View style={styles.sheetBackdrop} />
+          </Animated.View>
+          <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Close menu" onPress={closeMore} />
+          <View pointerEvents="box-none" style={styles.sheetRoot}>
             <Animated.View style={[styles.sheet, { backgroundColor: theme.colors.surface, paddingBottom: (theme.spacing[6] || 24) + 16, transform: [{ translateY: moreSheetOffset }] }]}>
-            <View style={styles.sheetHandle} />
-            <Text style={{ paddingHorizontal: theme.spacing[4], paddingTop: theme.spacing[2], paddingBottom: theme.spacing[3], color: theme.colors.onSurfaceVariant }}>
-              {(() => {
-                const ts = (note as any)?.updatedAt || (note as any)?.createdAt;
-                return ts ? `Last edited: ${new Date(ts).toLocaleString()}` : '';
-              })()}
-            </Text>
-            {kind === 'checklist' && <Button mode="text" icon="checkbox-marked-circle-outline" onPress={() => { closeMore(); setItems(uncheckAll, 'uncheck-all'); }}>Uncheck all items</Button>}
-            {kind === 'checklist' && <Button mode="text" icon="delete-sweep-outline" onPress={() => { closeMore(); setAction('items'); }}>Delete checked items</Button>}
-            {!shared && !draft.projectPhaseId && <Button mode="text" icon="swap-horizontal" onPress={() => { closeMore(); edit({ workspace: draft.workspace === 'work' ? 'personal' : 'work' }, 'workspace'); }}>{`${t('moveTo')} ${t(draft.workspace === 'work' ? 'personal' : 'work')}`}</Button>}
-            {autosave.uuid && !shared && <Button mode="text" icon="delete-outline" onPress={() => { closeMore(); setAction('note'); }}>Delete note</Button>}
-            <Button mode="text" icon="magnify" onPress={() => { closeMore(); setError('Search in note is not available yet.'); }}>Search in note</Button>
+              <View style={[styles.sheetHandle, { backgroundColor: theme.colors.outlineVariant }]} />
+              <Text style={{ paddingHorizontal: theme.spacing[4], paddingTop: theme.spacing[2], paddingBottom: theme.spacing[3], color: theme.colors.onSurfaceVariant }}>
+                {(() => {
+                  const ts = (note as any)?.updatedAt || (note as any)?.createdAt;
+                  return ts ? `Last edited: ${new Date(ts).toLocaleString()}` : '';
+                })()}
+              </Text>
+              {kind === 'checklist' && <Button mode="text" icon="checkbox-marked-circle-outline" onPress={() => { closeMore(); setItems(uncheckAll, 'uncheck-all'); }}>Uncheck all items</Button>}
+              {kind === 'checklist' && <Button mode="text" icon="delete-sweep-outline" onPress={() => { closeMore(); setAction('items'); }}>Delete checked items</Button>}
+              {!shared && !draft.projectPhaseId && <Button mode="text" icon="swap-horizontal" onPress={() => { closeMore(); edit({ workspace: draft.workspace === 'work' ? 'personal' : 'work' }, 'workspace'); }}>{`${t('moveTo')} ${t(draft.workspace === 'work' ? 'personal' : 'work')}`}</Button>}
+              {autosave.uuid && !shared && <Button mode="text" icon="delete-outline" onPress={() => { closeMore(); setAction('note'); }}>Delete note</Button>}
+              <Button mode="text" icon="magnify" onPress={() => { closeMore(); setError('Search in note is not available yet.'); }}>Search in note</Button>
             </Animated.View>
           </View>
-        </Modal>
+        </View>}
     </NoteEditorFrame>
   );
 }
@@ -573,7 +615,8 @@ const styles = StyleSheet.create({
   palette: { flexGrow: 0, maxHeight: 144 },
   roundedSquare: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, borderColor: 'rgba(128,128,128,0.5)' },
   roundIcon: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, borderColor: 'rgba(128,128,128,0.45)' },
+  sheetRoot: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, justifyContent: 'flex-end' },
   sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' },
-  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24 },
-  sheetHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(0,0,0,0.2)', marginTop: 10, marginBottom: 6 },
+  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden' },
+  sheetHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginTop: 10, marginBottom: 6 },
 });

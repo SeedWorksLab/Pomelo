@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Platform, StyleSheet, TextInput } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Keyboard, Platform, StyleSheet, TextInput } from 'react-native';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { NOTE_LIMITS, type NoteFormats } from '../models/note';
 import { paragraphFormat, paragraphKey, spliceParagraphs } from '../services/note-paragraphs';
@@ -19,11 +19,31 @@ export function NoteParagraphEditor({ body, formats, ink, hint, disabled, onFocu
   const inputs = useRef(new Map<number, TextInput>());
   const list = useRef<FlashListRef<string>>(null);
   const caret = useRef({ start: -1, end: -1 });
+  const focusedIndexRef = useRef(-1);
   const [focus, setFocus] = useState<{ index: number; column: number } | null>(null);
+  const scrollToParagraph = useCallback((index: number) => {
+    try { list.current?.scrollToIndex({ index, animated: true, viewPosition: 0.25 }); } catch { /* item may not be measured yet */ }
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const show = Keyboard.addListener('keyboardDidShow', () => {
+      // Re-scroll focused paragraph after resize/keyboard animation settles.
+      requestAnimationFrame(() => {
+        const idx = focusedIndexRef.current;
+        if (idx >= 0) scrollToParagraph(idx);
+      });
+      setTimeout(() => {
+        const idx = focusedIndexRef.current;
+        if (idx >= 0) scrollToParagraph(idx);
+      }, 120);
+    });
+    return () => { show.remove(); };
+  }, [scrollToParagraph]);
 
   useEffect(() => {
     if (!focus) return;
-    if (!inputs.current.has(focus.index)) list.current?.scrollToIndex({ index: focus.index, animated: false });
+    if (!inputs.current.has(focus.index)) scrollToParagraph(focus.index);
     const timer = requestAnimationFrame(() => {
       const input = inputs.current.get(focus.index);
       input?.focus();
@@ -32,10 +52,11 @@ export function NoteParagraphEditor({ body, formats, ink, hint, disabled, onFocu
       } else input?.setSelection?.(focus.column, focus.column);
     });
     return () => cancelAnimationFrame(timer);
-  }, [focus]);
+  }, [focus, scrollToParagraph]);
 
   return <FlashList ref={list} data={lines} keyExtractor={(_, index) => String(index)} extraData={formats} ListFooterComponent={footer}
-    keyboardShouldPersistTaps="always" automaticallyAdjustKeyboardInsets contentContainerStyle={{ paddingHorizontal: theme.spacing[3], paddingVertical: theme.spacing[2] }}
+    keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+    contentContainerStyle={{ paddingHorizontal: theme.spacing[3], paddingVertical: theme.spacing[2], paddingBottom: theme.spacing[10] + theme.spacing[7] }}
     renderItem={({ item: value, index }) => <TextInput
       ref={(input) => { if (input) inputs.current.set(index, input); else inputs.current.delete(index); }}
       placeholder={lines.length === 1 ? t('paragraph') : undefined}
@@ -47,8 +68,10 @@ export function NoteParagraphEditor({ body, formats, ink, hint, disabled, onFocu
       maxLength={NOTE_LIMITS.body - body.length + value.length}
       onFocus={() => {
         caret.current = { start: -1, end: -1 };
+        focusedIndexRef.current = index;
         onFocus(paragraphKey(index));
-        list.current?.scrollToIndex({ index, animated: true, viewPosition: 0.3 });
+        requestAnimationFrame(() => scrollToParagraph(index));
+        setTimeout(() => scrollToParagraph(index), 120);
       }}
       onSelectionChange={({ nativeEvent: { selection } }) => { caret.current = selection; }}
       onKeyPress={(event) => {

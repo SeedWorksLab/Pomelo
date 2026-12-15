@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Animated, BackHandler, Image, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Animated, BackHandler, Image, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Appbar, Avatar, Divider, Drawer, IconButton, Text } from 'react-native-paper';
 import { useNavigation } from 'expo-router';
@@ -9,6 +9,7 @@ import { useReducedMotion } from './use-reduced-motion';
 import type { Label } from '../models/note';
 import { useLanguage } from '../theme/language';
 import type { Project } from '../models/project';
+import { getProjectDropTarget, moveProjectInList, type ProjectDropTarget } from '../services/project-order';
 
 export type NoteSection = 'notes' | 'archive' | 'trash' | `label:${string}` | `project:${string}`;
 
@@ -21,13 +22,14 @@ interface Props {
   onAddLabel: () => void;
   onAddProject?: () => void;
   onOpenProject?: (id: string) => void;
-  onReparentProject?: (id: string, parentId: string | null) => void;
-  onReorderProject?: (id: string, targetId: string) => void;
+  onDropProject?: (id: string, targetId: string, placement: ProjectDropTarget['placement']) => void;
   onClose: () => void;
   onSelect: (destination: NoteSection | 'settings') => void;
 }
 
-export function NavigationDrawer({ visible, overlay = false, section, labels, projects = [], onAddLabel, onAddProject, onOpenProject, onReparentProject, onReorderProject, onClose, onSelect }: Props) {
+interface RowBounds { id: string; y: number; height: number }
+
+export function NavigationDrawer({ visible, overlay = false, section, labels, projects = [], onAddLabel, onAddProject, onOpenProject, onDropProject, onClose, onSelect }: Props) {
   const theme = useAppTheme();
   const { t } = useLanguage();
   const cloud = useCloud();
@@ -39,9 +41,20 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
   const [mounted, setMounted] = useState(visible);
   const reduceMotion = useReducedMotion();
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [movingProject, setMovingProject] = useState<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<ProjectDropTarget | null>(null);
+  const dragId = useRef<string | null>(null);
+  const dropTargetRef = useRef<ProjectDropTarget | null>(null);
+  const rowBounds = useRef(new Map<string, RowBounds>());
+  const rowRefs = useRef(new Map<string, View>());
+  const scrollRef = useRef<ScrollView>(null);
+  const projectsRef = useRef(projects);
+  const onDropProjectRef = useRef(onDropProject);
   const roots = projects.filter((p) => !p.parentId);
   const childrenOf = (id: string) => projects.filter((p) => p.parentId === id);
+
+  useEffect(() => { projectsRef.current = projects; }, [projects]);
+  useEffect(() => { onDropProjectRef.current = onDropProject; }, [onDropProject]);
 
   useEffect(() => {
     const animation = Animated.timing(animatedWidth, {
@@ -67,7 +80,231 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
     return () => listener.remove();
   }, [navigation, onClose, visible]);
 
-  return <Animated.View style={{ width: overlay ? drawerWidth : animatedWidth, flex: overlay ? undefined : undefined, overflow: 'hidden', ...(overlay ? { height: '100%' } : {}) }}
+  const measureRow = (id: string) => {
+    const ref = rowRefs.current.get(id);
+    if (!ref) return;
+    (ref as any).measureInWindow?.((_x: number, y: number, _w: number, height: number) => {
+      if (height > 0) rowBounds.current.set(id, { id, y, height });
+    });
+  };
+
+  const registerRow = (id: string, ref: View | null) => {
+    if (!ref) {
+      rowRefs.current.delete(id);
+      rowBounds.current.delete(id);
+      return;
+    }
+    rowRefs.current.set(id, ref);
+    measureRow(id);
+  };
+
+  const measureAllRows = () => {
+    for (const id of rowRefs.current.keys()) measureRow(id);
+  };
+
+  const clearDrag = () => {
+    dragId.current = null;
+    dropTargetRef.current = null;
+    setDraggingId(null);
+    setDropTarget(null);
+  };
+
+  const updateDropTarget = (pageY: number) => {
+    const source = dragId.current;
+    if (!source) return;
+    const currentProjects = projectsRef.current;
+    for (const [id, bounds] of rowBounds.current) {
+      if (id === source) continue;
+      if (pageY >= bounds.y && pageY <= bounds.y + bounds.height) {
+        const next = getProjectDropTarget(currentProjects, source, id, pageY, bounds);
+        const resolved = next && moveProjectInList(currentProjects, source, next) ? next : null;
+        dropTargetRef.current = resolved;
+        setDropTarget(resolved);
+        return;
+      }
+    }
+  };
+
+  const finishDrag = () => {
+    const source = dragId.current;
+    const target = dropTargetRef.current;
+    clearDrag();
+    if (source && target) onDropProjectRef.current?.(source, target.targetId, target.placement);
+  };
+
+  const beginDrag = (id: string) => {
+    measureAllRows();
+    dragId.current = id;
+    setDraggingId(id);
+    setDropTarget(null);
+  };
+
+  // Stable handlers for drag (read at call time).
+  const handlersRef = useRef<{ updateDropTarget: (y: number) => void; finishDrag: () => void; clearDrag: () => void; beginDrag: (id: string) => void } | null>(null);
+  useEffect(() => {
+    handlersRef.current = { updateDropTarget, finishDrag, clearDrag, beginDrag };
+  });
+
+  // Native drag: PanResponder on container while dragging (scroll disabled).
+  const [panHandlers, setPanHandlers] = useState<any>({});
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const responder = PanResponder.create({
+      onStartShouldSetPanResponder: () => !!dragId.current,
+      onMoveShouldSetPanResponder: () => !!dragId.current,
+      onPanResponderMove: (_event, gesture) => { if (dragId.current) handlersRef.current?.updateDropTarget(gesture.moveY); },
+      onPanResponderRelease: () => handlersRef.current?.finishDrag(),
+      onPanResponderTerminate: () => handlersRef.current?.clearDrag(),
+      onPanResponderTerminationRequest: () => false,
+    });
+    setPanHandlers(responder.panHandlers);
+  }, []);
+
+  // Web pointer drag: pointer down on row, global move/up.
+  const webPending = useRef<{ id: string; pointerId: number; x: number; y: number; timer: ReturnType<typeof setTimeout> | null; active: boolean; pointerTypeIsMouse: boolean } | null>(null);
+  const clearWebPending = () => {
+    const p = webPending.current;
+    if (p?.timer) clearTimeout(p.timer);
+    webPending.current = null;
+  };
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const move = (e: PointerEvent) => {
+      const p = webPending.current;
+      if (p && !p.active) {
+        const dx = e.clientX - p.x;
+        const dy = e.clientY - p.y;
+        if (Math.hypot(dx, dy) < 6) return;
+        if (p.pointerTypeIsMouse) {
+          // Mouse: drag starts on movement.
+          if (p.timer) { clearTimeout(p.timer); p.timer = null; }
+          p.active = true;
+          handlersRef.current?.beginDrag(p.id);
+        } else {
+          // Touch/pen: if moved before hold timer, treat as scroll.
+          clearWebPending();
+          return;
+        }
+      }
+      if (dragId.current) {
+        e.preventDefault();
+        handlersRef.current?.updateDropTarget(e.clientY);
+      }
+    };
+    const up = (e: PointerEvent) => {
+      const p = webPending.current;
+      if (p && !p.active) { clearWebPending(); return; }
+      clearWebPending();
+      if (dragId.current) {
+        e.preventDefault();
+        handlersRef.current?.finishDrag();
+      }
+    };
+    const cancel = () => { clearWebPending(); if (dragId.current) handlersRef.current?.clearDrag(); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+    };
+  }, []);
+
+  const startWebPointer = (id: string, e: any) => {
+    if (dragId.current) return;
+    const ne = e?.nativeEvent ?? e;
+    if (ne?.button !== 0) return;
+    clearWebPending();
+    const pointerType = ne?.pointerType ?? 'mouse';
+    const pointerId = ne?.pointerId ?? 0;
+    const x = ne?.clientX ?? ne?.pageX ?? 0;
+    const y = ne?.clientY ?? ne?.pageY ?? 0;
+    if (pointerType === 'mouse') {
+      webPending.current = { id, pointerId, x, y, timer: null, active: false, pointerTypeIsMouse: true };
+      return;
+    }
+    // Touch/pen: hold to start drag.
+    const timer = setTimeout(() => {
+      const cur = webPending.current;
+      if (!cur || cur.id !== id) return;
+      cur.active = true;
+      handlersRef.current?.beginDrag(id);
+    }, 250);
+    webPending.current = { id, pointerId, x, y, timer, active: false, pointerTypeIsMouse: false };
+  };
+
+  const renderProjectRow = (project: Project, depth: 0 | 1) => {
+    const id = project.id;
+    const active = section === `project:${id}`;
+    const dragging = draggingId === id;
+    const target = dropTarget?.targetId === id ? dropTarget : null;
+    const borderColor = theme.colors.primary;
+    const indicatorStyle = target?.placement === 'before'
+      ? { borderTopWidth: 2, borderTopColor: borderColor }
+      : target?.placement === 'after'
+        ? { borderBottomWidth: 2, borderBottomColor: borderColor }
+        : target?.placement === 'inside'
+          ? { borderColor, borderWidth: 2, backgroundColor: theme.colors.secondaryContainer }
+          : undefined;
+    return (
+      <View
+        key={id}
+        ref={(ref) => registerRow(id, ref)}
+        onLayout={() => measureRow(id)}
+        style={[
+          { borderRadius: 12, marginHorizontal: 12, marginLeft: depth === 1 ? 44 : 12, marginRight: 12 },
+          dragging ? { opacity: 0.45 } : null,
+          indicatorStyle,
+        ]}
+      >
+        <Pressable
+          accessibilityLabel={`${project.name || 'Untitled project'}${depth === 1 ? ', sub-project' : ''}. Press and hold to drag.`}
+          accessibilityHint="Press and hold, then drag to reorder. Drag onto another project to make it a sub-project."
+          onLongPress={Platform.OS === 'web' ? undefined : () => beginDrag(id)}
+          delayLongPress={250}
+          disabled={!!draggingId && draggingId !== id}
+          onPress={() => {
+            if (draggingId) return;
+            onOpenProject?.(id);
+          }}
+          {...(Platform.OS === 'web' ? {
+            onPointerDown: (e: any) => startWebPointer(id, e),
+          } as any : {})}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 4 }}>
+            {depth === 0 && childrenOf(id).length > 0 && <IconButton
+              size={18}
+              style={{ margin: 0, marginRight: 2 }}
+              icon={collapsed[id] ? 'chevron-right' : 'chevron-down'}
+              accessibilityLabel={collapsed[id] ? 'Expand project' : 'Collapse project'}
+              onPress={() => setCollapsed((c) => ({ ...c, [id]: !c[id] }))}
+            />}
+            <View style={{ flex: 1 }} pointerEvents="none">
+              <Drawer.Item
+                label={project.name || 'Untitled project'}
+                icon={depth === 0 ? 'folder-outline' : 'subdirectory-arrow-right'}
+                style={{ marginHorizontal: 0 }}
+                active={active}
+              />
+            </View>
+            <IconButton
+              size={18}
+              icon={dragging ? 'close' : 'drag'}
+              accessibilityLabel={dragging ? `Cancel moving ${project.name || 'project'}` : `Hold and drag ${project.name || 'project'}`}
+              disabled={!!draggingId && !dragging}
+              onLongPress={Platform.OS === 'web' ? undefined : () => beginDrag(id)}
+              delayLongPress={180}
+              onPress={() => { if (dragging) clearDrag(); }}
+              {...(Platform.OS === 'web' ? { onPointerDown: (e: any) => { e?.stopPropagation?.(); startWebPointer(id, e); } } as any : {})}
+            />
+          </View>
+        </Pressable>
+      </View>
+    );
+  };
+
+  return <Animated.View style={{ width: overlay ? drawerWidth : animatedWidth, overflow: 'hidden', ...(overlay ? { height: '100%' } : {}) }}
     pointerEvents={visible ? 'auto' : 'none'} accessibilityElementsHidden={!visible}
     importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
     {(visible || mounted) && <Animated.View style={[styles.drawer, {
@@ -75,7 +312,8 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
         borderRightColor: theme.colors.outlineVariant,
         transform: [{ translateX: Animated.subtract(animatedWidth, drawerWidth) }],
       }]}>
-        <View style={{ flex: 1, paddingTop: overlay ? insets.top : 0, paddingBottom: overlay ? insets.bottom : 0 }}>
+        <View style={{ flex: 1, paddingTop: overlay ? insets.top : 0, paddingBottom: overlay ? insets.bottom : 0 }}
+          {...(draggingId && Platform.OS !== 'web' ? panHandlers : {})}>
           <Appbar.Header statusBarHeight={0} style={{ backgroundColor: theme.colors.surface }}>
             <Appbar.Action icon="close" accessibilityLabel={t('closeMenu')} onPress={onClose} />
             <View style={[styles.brand, { gap: theme.spacing[2] }]}>
@@ -94,7 +332,9 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
             </Text>
           </View>}
           <Divider />
-          <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingVertical: theme.spacing[4] }}>
+          <ScrollView ref={scrollRef} scrollEnabled={!draggingId}
+            automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingVertical: theme.spacing[4] }}>
              <Drawer.Item label={t('notes')} icon="note-outline" active={section === 'notes'}
                accessibilityLabel={t('notes')} accessibilityState={{ selected: section === 'notes' }}
               onPress={() => onSelect('notes')} />
@@ -113,77 +353,15 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
               <Text variant="labelLarge">{t('projects')}</Text>
               {onAddProject && <IconButton icon="plus" size={18} accessibilityLabel={t('addProject')} onPress={onAddProject} />}
             </View>
-            {movingProject && (() => {
-              const moving = projects.find((p) => p.id === movingProject);
-              const siblings = projects.filter((p) => (p.parentId ?? null) === (moving?.parentId ?? null));
-              const idx = siblings.findIndex((p) => p.id === movingProject);
-              const canIndent = !!moving && !moving.parentId && !projects.some((p) => p.parentId === moving.id);
-              const canOutdent = !!moving?.parentId;
-              return <View style={{ marginHorizontal: theme.spacing[2], marginBottom: theme.spacing[2], gap: 2 }}>
-                <Text variant="labelSmall" style={{ marginHorizontal: theme.spacing[2], opacity: 0.8 }}>
-                  Moving: {moving?.name || 'Project'}
-                </Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-                  <IconButton icon="arrow-up" accessibilityLabel="Move project up" disabled={idx <= 0} onPress={() => { const t = siblings[idx - 1]; if (t && movingProject) onReorderProject?.(movingProject, t.id); }} />
-                  <IconButton icon="arrow-down" accessibilityLabel="Move project down" disabled={idx < 0 || idx >= siblings.length - 1} onPress={() => { const t = siblings[idx + 1]; if (t && movingProject) onReorderProject?.(movingProject, t.id); }} />
-                  <IconButton icon="format-indent-increase" accessibilityLabel="Indent project" disabled={!canIndent} onPress={() => {
-                    if (!movingProject || idx <= 0) return;
-                    const parent = siblings[idx - 1];
-                    if (parent) { onReparentProject?.(movingProject, parent.id); setMovingProject(null); }
-                  }} />
-                  <IconButton icon="format-indent-decrease" accessibilityLabel="Outdent project" disabled={!canOutdent} onPress={() => { if (movingProject) { onReparentProject?.(movingProject, null); setMovingProject(null); } }} />
-                  <IconButton icon="close" accessibilityLabel="Cancel move" onPress={() => setMovingProject(null)} />
-                </View>
-              </View>;
-            })()}
+            {draggingId && <Text variant="labelSmall" style={{ marginHorizontal: theme.spacing[4], marginBottom: theme.spacing[2], color: theme.colors.onSurfaceVariant }}>
+              Drag to reorder. Drop on the middle of a project to nest it.
+            </Text>}
             {roots.map((project) => {
               const kids = childrenOf(project.id);
               const isCollapsed = !!collapsed[project.id];
-              const moving = movingProject === project.id;
               return <View key={project.id}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 4, backgroundColor: moving ? theme.colors.secondaryContainer : undefined, borderRadius: 12, marginHorizontal: 12 }}>
-                  {kids.length > 0 && <IconButton size={18} style={{ margin: 0, marginRight: 2 }} icon={isCollapsed ? 'chevron-right' : 'chevron-down'} accessibilityLabel={isCollapsed ? 'Expand project' : 'Collapse project'} onPress={() => setCollapsed((c) => ({ ...c, [project.id]: !c[project.id] }))} />}
-                  <Pressable style={{ flex: 1 }} onLongPress={() => setMovingProject((m) => m === project.id ? null : project.id)} delayLongPress={250}>
-                    <Drawer.Item label={project.name || 'Untitled project'} icon="folder-outline"
-                      style={{ marginHorizontal: 0, marginLeft: 0 }}
-                      active={section === `project:${project.id}`}
-                      onPress={() => {
-                        if (movingProject && movingProject !== project.id) {
-                          const source = projects.find((p) => p.id === movingProject);
-                          const isChildMove = !!source?.parentId;
-                          if (!isChildMove && source && !childrenOf(source.id).length) {
-                            // Tap a root project while moving a root project: indent under it.
-                            onReparentProject?.(movingProject, project.id);
-                          } else {
-                            onReorderProject?.(movingProject, project.id);
-                          }
-                          setMovingProject(null);
-                          return;
-                        }
-                        onOpenProject?.(project.id);
-                      }} />
-                  </Pressable>
-                  <IconButton size={18} icon={moving ? 'close' : 'swap-vertical'} accessibilityLabel={moving ? 'Cancel move' : `Move ${project.name || 'project'}`} onPress={() => setMovingProject((m) => m === project.id ? null : project.id)} />
-                </View>
-                {!isCollapsed && kids.map((child) => {
-                  const movingChild = movingProject === child.id;
-                  return <View key={child.id} style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 44, paddingRight: 4, backgroundColor: movingChild ? theme.colors.secondaryContainer : undefined, borderRadius: 12, marginRight: 12 }}>
-                    <Pressable style={{ flex: 1 }} onLongPress={() => setMovingProject((m) => m === child.id ? null : child.id)} delayLongPress={250}>
-                      <Drawer.Item label={child.name || 'Untitled project'} icon="subdirectory-arrow-right"
-                        style={{ marginHorizontal: 0 }}
-                        active={section === `project:${child.id}`}
-                        onPress={() => {
-                          if (movingProject && movingProject !== child.id) {
-                            onReorderProject?.(movingProject, child.id);
-                            setMovingProject(null);
-                            return;
-                          }
-                          onOpenProject?.(child.id);
-                        }} />
-                    </Pressable>
-                    <IconButton size={18} icon={movingChild ? 'close' : 'swap-vertical'} accessibilityLabel={movingChild ? 'Cancel move' : `Move ${child.name || 'project'}`} onPress={() => setMovingProject((m) => m === child.id ? null : child.id)} />
-                  </View>;
-                })}
+                {renderProjectRow(project, 0)}
+                {!isCollapsed && kids.map((child) => renderProjectRow(child, 1))}
               </View>;
             })}
             <Divider style={{ margin: theme.spacing[4] }} />
