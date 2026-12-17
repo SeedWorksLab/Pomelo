@@ -9,6 +9,8 @@ it.each(['web', 'android'] as const)('sets the browser touch behavior only on %s
     const native = require('react-native') as { Platform: typeof Platform };
     jest.replaceProperty(native.Platform, 'OS', platform);
     const { dragTouchStyle } = require('../../src/components/drag-touch-style') as typeof DragStyle;
-    expect(dragTouchStyle).toEqual(platform === 'web' ? { touchAction: 'none' } : {});
+    expect(dragTouchStyle).toEqual(platform === 'web'
+      ? { touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none' }
+      : {});
   });
 });

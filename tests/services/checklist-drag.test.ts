@@ -1,7 +1,7 @@
-import { idleDrag, nextChecklistDragState, type ChecklistDragLimits } from '../../src/services/checklist-drag';
+import { checklistAutoScrollStep, checklistDropTarget, idleDrag, nextChecklistDragState, type ChecklistDragLimits } from '../../src/services/checklist-drag';
 
 const limits: ChecklistDragLimits = {
-  indent: 32, minY: -80, maxY: 120, canIndent: true, canOutdent: false,
+  indent: 32, canIndent: true, canOutdent: false,
 };
 
 describe('checklist drag clamping', () => {
@@ -30,14 +30,38 @@ describe('checklist drag clamping', () => {
     });
   });
 
-  it('locks vertical drags to the item range and ignores later horizontal movement', () => {
+  it('follows a vertical drag past the next item instead of stopping at item centers', () => {
     const started = nextChecklistDragState(idleDrag, { x: 2, y: 30 }, limits);
     expect(started).toEqual({ axis: 'vertical', offset: { x: 0, y: 30 } });
     expect(nextChecklistDragState(started, { x: 300, y: 400 }, limits)).toEqual({
-      axis: 'vertical', offset: { x: 0, y: 120 },
+      axis: 'vertical', offset: { x: 0, y: 400 },
     });
     expect(nextChecklistDragState(started, { x: 300, y: -400 }, limits)).toEqual({
-      axis: 'vertical', offset: { x: 0, y: -80 },
+      axis: 'vertical', offset: { x: 0, y: -400 },
     });
+  });
+});
+
+describe('checklist drag scrolling and drop targets', () => {
+  it('scrolls only when the finger reaches a list edge', () => {
+    expect(checklistAutoScrollStep(200, 100, 400)).toBe(0);
+    expect(checklistAutoScrollStep(100, 100, 400)).toBe(-12);
+    expect(checklistAutoScrollStep(128, 100, 400)).toBe(-6);
+    expect(checklistAutoScrollStep(450, 100, 400)).toBe(2);
+    expect(checklistAutoScrollStep(500, 100, 400)).toBe(12);
+    expect(checklistAutoScrollStep(100, 100, 0)).toBe(0);
+  });
+
+  it('picks the closest measured item as the drop target', () => {
+    const targets = [
+      { id: 'a', center: 40 },
+      { id: 'b', center: 80 },
+      { id: 'c', center: 120 },
+    ];
+    expect(checklistDropTarget(targets, 42, 'a')).toBe('a');
+    expect(checklistDropTarget(targets, 92, 'b')).toBe('b');
+    expect(checklistDropTarget(targets, 500, 'b')).toBe('c');
+    expect(checklistDropTarget(targets, -500, 'b')).toBe('a');
+    expect(checklistDropTarget([], 80, 'b')).toBe('b');
   });
 });

@@ -2,9 +2,10 @@ import { DatabaseSync } from 'node:sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { MIGRATIONS } from '../../src/database/migrations';
 import { getDatabase } from '../../src/database/database';
-import { applyRemoteNotebookPage, applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getNotebookUsage, getPendingNotes, getPendingNotebookEntities, getUsageReportAt, setUsageReportAt } from '../../src/database/cloud-sync';
+import { applyRemoteNotebookPage, applyRemotePage, applyRemoteProjectPage, bindCloudOwner, getBoundOrigin, getCloudState, getNotebookUsage, getPendingNotes, getPendingNotebookEntities, getPendingProjectEntities, getUsageReportAt, setUsageReportAt } from '../../src/database/cloud-sync';
 import { createNote, deleteNote, getNote, moveNote, publishSharedStyle, saveNoteDraft, setNoteFlag, updateNote } from '../../src/database/notes';
 import { createNotebook, getNotebook, getSections } from '../../src/database/notebooks';
+import { createProject, createRequirement } from '../../src/database/projects';
 
 jest.mock('../../src/database/database', () => ({ getDatabase: jest.fn() }));
 const owner = '928d18a6-39fa-4e21-a2ab-071d493a6729';
@@ -234,6 +235,27 @@ it('never uploads local image paths or erases an existing local image on downloa
   await applyRemotePage(owner, [{ revision: 1, note: sent.note }], 1, [sent]);
   await applyRemotePage(owner, [{ revision: 2, note: { ...sent.note, body: 'remote change' } }], 2);
   expect(await getNote(uuid)).toMatchObject({ background: 'file:///private/photo.jpg', body: 'remote change' });
+});
+
+it('keeps project requirements pending until the parent project has been synced', async () => {
+  await bindCloudOwner(owner);
+  const projectId = await createProject('Studio');
+  await createRequirement(projectId, 'Paint wall');
+  const pending = await getPendingProjectEntities();
+  const project = pending.find((entry) => entry.kind === 'project')!;
+  const phase = pending.find((entry) => entry.kind === 'phase')!;
+  const requirement = pending.find((entry) => entry.kind === 'requirement')!;
+
+  await applyRemoteProjectPage(owner, [{ revision: 1, entity: phase.entity }, { revision: 2, entity: requirement.entity }], 2, [phase, requirement]);
+  expect(await getPendingProjectEntities()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: 'project', uuid: projectId, baseRevision: 0 }),
+    expect.objectContaining({ kind: 'phase', uuid: phase.uuid, baseRevision: 0 }),
+    expect.objectContaining({ kind: 'requirement', uuid: requirement.uuid, baseRevision: 0 }),
+  ]));
+
+  await applyRemoteProjectPage(owner, [{ revision: 3, entity: project.entity }], 3, [project]);
+  expect(await getPendingProjectEntities()).toEqual([]);
+  expect((await getCloudState()).projectCursor).toBe(3);
 });
 it('merges editor drafts against changes downloaded while the editor was open', async () => {
   const { uuid, note } = await seed();

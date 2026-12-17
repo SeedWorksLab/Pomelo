@@ -1,5 +1,11 @@
 import { Platform, type ViewStyle } from 'react-native';
 
-// React Native Web handles this CSS property, but native ViewStyle may not declare it.
-export const dragTouchStyle: ViewStyle & { touchAction?: 'none' } =
-  Platform.OS === 'web' ? { touchAction: 'none' } : {};
+type WebDragStyle = {
+  touchAction?: 'none';
+  userSelect?: 'none';
+  WebkitUserSelect?: 'none';
+};
+
+// React Native Web handles these CSS properties, but native ViewStyle may not declare them.
+export const dragTouchStyle: ViewStyle & WebDragStyle =
+  Platform.OS === 'web' ? { touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none' } : {};

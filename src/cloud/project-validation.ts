@@ -48,3 +48,29 @@ export function parseRemoteEntity(value: unknown): RemoteEntity {
   if (!isRecord(value) || !Number.isSafeInteger(value.revision) || Number(value.revision) < 1) throw new Error('Invalid cloud revision.');
   return { revision: Number(value.revision), entity: parseSyncEntity(value.entity) };
 }
+
+/** Structural reason for server rejection, without logging entity content. */
+export function projectEntityIssue(value: unknown): string | null {
+  try { parseSyncEntity(value); } catch (e) { return e instanceof Error ? e.message : 'invalid'; }
+  if (!isRecord(value)) return 'not-object';
+  const t = (v: unknown) => typeof v === 'string' && v.length <= 32 && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0, 19) === v.slice(0, 19);
+  const keys = Object.keys(value).sort().join(',');
+  if (value.kind === 'project') {
+    const expect = 'archived,createdAt,deletedAt,kind,name,parentId,position,status,trashedAt,updatedAt,uuid';
+    if (keys !== expect) return `project-keys:${keys}`;
+    if (value.trashedAt !== null && !t(value.trashedAt)) return 'project-trashedAt';
+    if (value.deletedAt !== null && !t(value.deletedAt)) return 'project-deletedAt';
+    if (!t(value.createdAt) || !t(value.updatedAt)) return 'project-timestamps';
+  } else if (value.kind === 'phase') {
+    const expect = 'budgetEur,createdAt,deletedAt,kind,name,position,prerequisites,projectId,spendEur,updatedAt,uuid';
+    if (keys !== expect) return `phase-keys:${keys}`;
+    if (value.deletedAt !== null && !t(value.deletedAt)) return 'phase-deletedAt';
+    if (!t(value.createdAt) || !t(value.updatedAt)) return 'phase-timestamps';
+  } else if (value.kind === 'requirement') {
+    const expect = 'createdAt,deletedAt,difficulty,done,kind,position,priceEur,projectId,title,updatedAt,uuid,value';
+    if (keys !== expect) return `requirement-keys:${keys}`;
+    if (value.deletedAt !== null && !t(value.deletedAt)) return 'requirement-deletedAt';
+    if (!t(value.createdAt) || !t(value.updatedAt)) return 'requirement-timestamps';
+  }
+  return null;
+}
