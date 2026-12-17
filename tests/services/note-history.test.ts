@@ -3,7 +3,7 @@ import { NoteHistory, type EditorDraft } from '../../src/services/note-history';
 function draft(title: string): EditorDraft {
   return {
     title, body: '', kind: 'text', items: [], background: 'default', labelId: null,
-    formats: {}, workspace: 'personal', projectPhaseId: null, projectDefault: false,
+    formats: {}, workspace: 'personal', projectPhaseId: null, projectDefault: false, notebookSectionId: null,
   };
 }
 

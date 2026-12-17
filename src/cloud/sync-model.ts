@@ -51,6 +51,10 @@ export function mergeNotes(base: SyncNote | null, local: SyncNote, remote: SyncN
     workspace: choose(base.workspace ?? 'personal', local.workspace ?? 'personal', remote.workspace ?? 'personal'),
     projectPhaseId: choose(base.projectPhaseId ?? null, local.projectPhaseId ?? null, remote.projectPhaseId ?? null),
     projectDefault: choose(base.projectDefault ?? false, local.projectDefault ?? false, remote.projectDefault ?? false),
+    // Section membership is synced; merge it like any other independent note field.
+    ...(base.notebookSectionId !== undefined || local.notebookSectionId !== undefined || remote.notebookSectionId !== undefined
+      ? { notebookSectionId: choose(base.notebookSectionId ?? null, local.notebookSectionId ?? null, remote.notebookSectionId ?? null) }
+      : {}),
     updatedAt: [local.updatedAt, remote.updatedAt].sort().at(-1)!,
   };
   if (base.formats || local.formats || remote.formats) {

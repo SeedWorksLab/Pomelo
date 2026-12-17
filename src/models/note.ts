@@ -1,5 +1,11 @@
 export type Workspace = 'personal' | 'work';
 
+export const NOTE_DISPLAY_MODES = ['comfortable', 'compact', 'super-compact'] as const;
+export type NoteDisplayMode = (typeof NOTE_DISPLAY_MODES)[number];
+
+export type NoteViewKey = 'notes' | 'archive' | 'trash' | `label:${string}` | `project:${string}` | `notebook:${string}`;
+export type NoteDisplayModes = Partial<Record<NoteViewKey, NoteDisplayMode>>;
+
 export interface Note {
   uuid: string;
   title: string;
@@ -18,6 +24,7 @@ export interface Note {
   workspace?: Workspace;
   projectPhaseId?: string | null;
   projectDefault?: boolean;
+  notebookSectionId?: string | null;
 }
 
 export interface NoteInput {
@@ -31,6 +38,7 @@ export interface NoteInput {
   workspace?: Workspace;
   projectPhaseId?: string | null;
   projectDefault?: boolean;
+  notebookSectionId?: string | null;
 }
 
 export interface Label { id: string; name: string; color: string }

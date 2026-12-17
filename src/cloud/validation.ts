@@ -38,6 +38,9 @@ export function parseSyncNote(value: unknown): SyncNote {
   }
   const projectDefault = value.projectDefault === undefined ? undefined : value.projectDefault;
   if (projectDefault !== undefined && typeof projectDefault !== 'boolean') throw new Error('Invalid cloud note.');
+  const notebookSectionId = value.notebookSectionId === undefined ? undefined : value.notebookSectionId;
+  if (notebookSectionId !== undefined && notebookSectionId !== null
+    && (typeof notebookSectionId !== 'string' || !UUID.test(notebookSectionId))) throw new Error('Invalid cloud note.');
   const note: SyncNote = {
     uuid: value.uuid, title: value.title, body: value.body, pinned: value.pinned, archived: value.archived,
     createdAt: value.createdAt, updatedAt: value.updatedAt, deletedAt: value.deletedAt,
@@ -45,6 +48,7 @@ export function parseSyncNote(value: unknown): SyncNote {
     ...(workspace !== undefined ? { workspace } : {}),
     ...(projectPhaseId !== undefined ? { projectPhaseId } : {}),
     ...(projectDefault !== undefined ? { projectDefault } : {}),
+    ...(notebookSectionId !== undefined ? { notebookSectionId } : {}),
   };
   if (value.sharedStyle !== undefined) note.sharedStyle = parseSharedStyle(value.sharedStyle);
   if (note.kind === 'checklist' && (note.body !== noteBody(note) || note.body.length > 100_000)) {

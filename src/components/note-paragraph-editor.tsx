@@ -22,6 +22,7 @@ export function NoteParagraphEditor({ body, formats, ink, hint, disabled, onFocu
   const focusedIndexRef = useRef(-1);
   const [focus, setFocus] = useState<{ index: number; column: number } | null>(null);
   const scrollToParagraph = useCallback((index: number) => {
+    if (Platform.OS === 'web') return;
     try { list.current?.scrollToIndex({ index, animated: true, viewPosition: 0.25 }); } catch { /* item may not be measured yet */ }
   }, []);
 

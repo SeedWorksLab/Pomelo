@@ -16,6 +16,17 @@ it('merges disjoint scalar edits without a conflict', () => {
   const result = mergeNotes(base, { ...base, title: 'Our title' }, { ...base, body: 'Their text' });
   expect(result).toMatchObject({ note: { title: 'Our title', body: 'Their text' }, conflict: null });
 });
+it('syncs and merges notebook section membership as a note field', () => {
+  const sectionId = '63c3853e-8912-47e3-b410-11b7eb95a0ef';
+  const local = { ...base, notebookSectionId: sectionId, title: 'Our title' };
+  const remote = { ...base, body: 'Their text' };
+  expect(mergeNotes(base, local, remote)).toMatchObject({
+    note: { notebookSectionId: sectionId, title: 'Our title', body: 'Their text' }, conflict: null,
+  });
+  expect(parseSyncNote({ ...base, notebookSectionId: sectionId }).notebookSectionId).toBe(sectionId);
+  expect(() => parseSyncNote({ ...base, notebookSectionId: 'not-a-uuid' })).toThrow();
+});
+
 it('preserves the complete local version on competing text edits, regardless of device clock', () => {
   const local = { ...base, body: 'Our text', updatedAt: '2099-01-01T00:00:00.000Z' };
   expect(mergeNotes(base, local, { ...base, body: 'Their text' })).toMatchObject({

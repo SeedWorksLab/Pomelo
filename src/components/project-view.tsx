@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, LayoutAnimation, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Keyboard, LayoutAnimation, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router, useNavigation } from 'expo-router';
 import {
@@ -13,6 +13,24 @@ import { NoteCard } from './note-card';
 import { useNoteDropPreview } from './use-note-drop-preview';
 import { useReducedMotion } from './use-reduced-motion';
 import { useAppTheme } from '../theme';
+
+function confirmAction(title: string, message: string, confirmText: string, onConfirm: () => void) {
+  if (Platform.OS === 'web') {
+    // Defer so menu/overlay state settles before the blocking browser dialog.
+    setTimeout(() => {
+      const g = typeof globalThis !== 'undefined' ? (globalThis as any) : undefined;
+      const confirmFn = g && typeof g.confirm === 'function' ? g.confirm.bind(g) : undefined;
+      const confirmed = confirmFn ? confirmFn(`${title}\n\n${message}`) : false;
+      if (confirmed) onConfirm();
+    }, 50);
+    return;
+  }
+  Alert.alert(title, message, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: confirmText, style: 'destructive', onPress: onConfirm },
+  ]);
+}
+
 import {
   archiveProject, createPhase, createRequirement, deletePhase, deleteRequirement, getPhases,
   getProject, getProjectStats, getRequirements, renameProject, setProjectStatus, trashProject,
@@ -24,7 +42,7 @@ import { planNoteMove } from '../services/note-order';
 import { getNoteGridLayout } from '../services/note-grid';
 import { formatEur } from '../services/project-progress';
 import type { Project, ProjectPhase, ProjectRequirement, ProjectStats, ProjectStatus } from '../models/project';
-import type { NotePreview } from '../models/note';
+import type { NoteDisplayMode, NotePreview } from '../models/note';
 
 interface ProjectData {
   project: Project;
@@ -36,6 +54,7 @@ interface ProjectData {
 interface Props {
   projectId: string;
   search: string;
+  displayMode: NoteDisplayMode;
   onClose: () => void;
   onChanged?: () => void;
 }
@@ -53,7 +72,7 @@ async function readProject(id: string): Promise<ProjectData | null> {
   return { project, phases, requirements, stats };
 }
 
-export function ProjectView({ projectId, search, onClose, onChanged }: Props) {
+export function ProjectView({ projectId, search, displayMode, onClose, onChanged }: Props) {
   const theme = useAppTheme();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -111,8 +130,9 @@ export function ProjectView({ projectId, search, onClose, onChanged }: Props) {
 
   const phaseNotes = notes && notes.phaseId === phase?.id ? notes.rows : EMPTY_NOTES;
   const { gridRef, register, hover, layoutChanged, cancel, release, preview, dragging, dragId } = useNoteDropPreview(phaseNotes);
-  const grid = getNoteGridLayout(gridWidth, theme.spacing[2], theme.spacing[1]);
-  const cardDisplay = useMemo(() => ({ width: grid.cardWidth, preview, reducedMotion }), [grid.cardWidth, preview, reducedMotion]);
+  const grid = getNoteGridLayout(gridWidth, theme.spacing[2], theme.spacing[1], displayMode);
+  const cardDisplay = useMemo(() => ({ width: grid.cardWidth, preview, reducedMotion, displayMode }),
+    [grid.cardWidth, preview, reducedMotion, displayMode]);
   const displayNotes = preview && dragId ? planNoteMove(phaseNotes, dragId, preview.direction)?.notes ?? phaseNotes : phaseNotes;
 
   const guard = useCallback((work: Promise<unknown>) => {
@@ -173,20 +193,22 @@ export function ProjectView({ projectId, search, onClose, onChanged }: Props) {
     }
   };
 
-  const removePhase = async (phaseToRemove: ProjectPhase) => {
+  const removePhase = (phaseToRemove: ProjectPhase) => {
     if (saving) return;
-    setSaving(true);
-    setError('');
-    try {
-      await deletePhase(phaseToRemove.id);
-      if (phaseToRemove.id === phase?.id) setPhaseId(null);
-      setPhaseMenu(false);
-      refresh();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not delete the phase. Try again.');
-    } finally {
-      setSaving(false);
-    }
+    confirmAction('Delete phase?', 'This phase and its requirements will be removed.', 'Delete', () => { void (async () => {
+      setSaving(true);
+      setError('');
+      try {
+        await deletePhase(phaseToRemove.id);
+        if (phaseToRemove.id === phase?.id) setPhaseId(null);
+        setPhaseMenu(false);
+        refresh();
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : 'Could not delete the phase. Try again.');
+      } finally {
+        setSaving(false);
+      }
+    })(); });
   };
 
   const setArchived = async (project: Project, archived: boolean) => {
@@ -247,9 +269,9 @@ export function ProjectView({ projectId, search, onClose, onChanged }: Props) {
             setMenu(false);
             void setArchived(project, !archived);
           }} />
-          <Menu.Item title="Delete project" onPress={() => {
+          <Menu.Item title="Move to trash" onPress={() => {
             setMenu(false);
-            void removeProject(project);
+            confirmAction('Move project to trash?', 'You can restore this project from Trash for 30 days.', 'Move to trash', () => { void removeProject(project); });
           }} />
         </Menu>
       </View>
@@ -285,7 +307,7 @@ export function ProjectView({ projectId, search, onClose, onChanged }: Props) {
           data={displayNotes}
           keyExtractor={(note) => note.uuid}
           numColumns={grid.columns}
-          masonry
+          masonry={grid.masonry}
           optimizeItemArrangement={false}
           scrollEnabled={!dragging}
           alwaysBounceVertical
@@ -294,7 +316,7 @@ export function ProjectView({ projectId, search, onClose, onChanged }: Props) {
           onScroll={layoutChanged}
           extraData={cardDisplay}
           keyboardShouldPersistTaps="handled"
-          renderItem={({ item }) => <NoteCard note={item} width={grid.cardWidth} onOpen={openNote}
+          renderItem={({ item }) => <NoteCard note={item} width={grid.cardWidth} displayMode={displayMode} onOpen={openNote}
             onFlag={ignoreFlag} onMove={reorder} onDrop={dropNote} onHover={animateHover} onCancel={cancel}
             onRegister={register} reducedMotion={reducedMotion} canMove onTrash={ignoreTrash}
             insertAt={preview?.target === item.uuid ? (preview.after ? 'bottom' : 'top') : undefined} />}
@@ -361,7 +383,7 @@ export function ProjectView({ projectId, search, onClose, onChanged }: Props) {
 
             {phase && <PhaseFields key={`${phase.id}:${phase.updatedAt}`} phase={phase} disabled={saving}
               onSave={(patch) => void guard(updatePhase(phase.id, patch))}
-              onDelete={phases.length > 1 ? () => void removePhase(phase) : undefined} />}
+              onDelete={phases.length > 1 ? () => removePhase(phase) : undefined} />}
 
             <Divider />
 
@@ -381,7 +403,9 @@ export function ProjectView({ projectId, search, onClose, onChanged }: Props) {
               {requirements.map((requirement) => <RequirementCard key={`${requirement.id}:${requirement.updatedAt}`}
                 requirement={requirement} disabled={saving}
                 onChange={(patch) => void guard(updateRequirement(requirement.id, patch))}
-                onDelete={() => void guard(deleteRequirement(requirement.id))} />)}
+                onDelete={() => {
+                  confirmAction('Delete requirement?', 'This requirement will be removed from the phase.', 'Delete', () => { void guard(deleteRequirement(requirement.id)); });
+                }} />)}
               <View style={{ flexDirection: 'row', gap: theme.spacing[2], alignItems: 'center' }}>
                 <AutoDismissTextInput style={{ flex: 1 }} mode="outlined" dense label="New requirement" value={newRequirement}
                   onChangeText={setNewRequirement} maxLength={200} disabled={saving} />

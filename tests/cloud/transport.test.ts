@@ -68,9 +68,29 @@ it('fails closed for redirects and non-streaming responses', async () => {
   fetchMock.mockResolvedValueOnce(response([], { body: null }));
   await expect(request()).rejects.toThrow('streaming');
 });
-it('does not expose an HTTP error payload', async () => {
+it('keeps the status-only message for an empty HTTP error response', async () => {
   fetchMock.mockResolvedValue(response([], { ok: false, status: 401 }));
   await expect(request()).rejects.toEqual(new CloudHttpError(401));
+});
+
+it('surfaces the exact bounded server message from an HTTP error', async () => {
+  const encoded = new TextEncoder().encode(JSON.stringify({
+    message: 'Invalid note or revision',
+    details: 'secret payload details',
+    hint: 'secret hint',
+  }));
+  fetchMock.mockResolvedValue(response([encoded], { ok: false, status: 400 }));
+  const error = await request().catch((value: unknown) => value);
+  expect(error).toBeInstanceOf(CloudHttpError);
+  expect(error).toEqual(new CloudHttpError(400, 'Invalid note or revision'));
+  expect((error as Error).message).not.toContain('secret');
+});
+
+it('ignores oversized or malformed HTTP error bodies', async () => {
+  fetchMock.mockResolvedValueOnce(response([new Uint8Array(4097)], { ok: false, status: 400 }));
+  await expect(request()).rejects.toEqual(new CloudHttpError(400));
+  fetchMock.mockResolvedValueOnce(response([new TextEncoder().encode('not json')], { ok: false, status: 400 }));
+  await expect(request()).rejects.toEqual(new CloudHttpError(400));
 });
 it('cancels requests after the bounded timeout', async () => {
   fetchMock.mockImplementation((_url, options) => new Promise((_resolve, reject) => {

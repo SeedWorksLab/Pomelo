@@ -2,8 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { MIGRATIONS } from '../../src/database/migrations';
 import { getDatabase } from '../../src/database/database';
-import { applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getNotebookUsage, getPendingNotes, getUsageReportAt, setUsageReportAt } from '../../src/database/cloud-sync';
+import { applyRemoteNotebookPage, applyRemotePage, bindCloudOwner, getBoundOrigin, getCloudState, getNotebookUsage, getPendingNotes, getPendingNotebookEntities, getUsageReportAt, setUsageReportAt } from '../../src/database/cloud-sync';
 import { createNote, deleteNote, getNote, moveNote, publishSharedStyle, saveNoteDraft, setNoteFlag, updateNote } from '../../src/database/notes';
+import { createNotebook, getNotebook, getSections } from '../../src/database/notebooks';
 
 jest.mock('../../src/database/database', () => ({ getDatabase: jest.fn() }));
 const owner = '928d18a6-39fa-4e21-a2ab-071d493a6729';
@@ -100,6 +101,28 @@ it('keeps checklist indentation and styling local when a checklist gets a remote
     formats: { 'item:one': { bold: true } },
   });
 });
+it('journals notebooks and sections and syncs section-bound note membership', async () => {
+  await bindCloudOwner(owner);
+  const notebookId = await createNotebook('Reading');
+  const [section] = await getSections(notebookId);
+  const noteId = await createNote({ title: 'In section', body: 'Text', notebookSectionId: section.id });
+  const pendingEntities = await getPendingNotebookEntities();
+  expect(pendingEntities.map((entry) => entry.entity.kind).sort()).toEqual(['notebook', 'notebook_section']);
+  const notebookChange = pendingEntities.find((entry) => entry.entity.kind === 'notebook')!;
+  const sectionChange = pendingEntities.find((entry) => entry.entity.kind === 'notebook_section')!;
+  await applyRemoteNotebookPage(owner, [{ revision: 1, entity: notebookChange.entity }], 1, [notebookChange]);
+  await applyRemoteNotebookPage(owner, [{ revision: 2, entity: sectionChange.entity }], 2, [sectionChange]);
+  expect(await getPendingNotebookEntities()).toEqual([]);
+  expect((await getCloudState()).notebookCursor).toBe(2);
+  const [noteChange] = await getPendingNotes();
+  expect(noteChange.note.notebookSectionId).toBe(section.id);
+  await applyRemotePage(owner, [{ revision: 1, note: noteChange.note }], 1, [noteChange]);
+  expect(await getNote(noteId)).toMatchObject({ notebookSectionId: section.id });
+  const renamed = { ...notebookChange.entity, name: 'From cloud' };
+  await applyRemoteNotebookPage(owner, [{ revision: 3, entity: renamed }], 3);
+  expect(await getNotebook(notebookId)).toMatchObject({ name: 'From cloud' });
+});
+
 it('queues only one changed note for an ordinary reorder, not the whole notebook', async () => {
   const { uuid } = await seed();
   let target = '';

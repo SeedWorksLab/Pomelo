@@ -7,7 +7,7 @@ const block = /```sql\s*\n([\s\S]*?)\n```/.exec(source);
 if (!block) throw new Error('Could not locate the canonical Pomelo RPC migration.');
 const exclusions = [
   /insert into public\.seed_apps\([^;]+;\n\n/,
-  /create function pomelo\.pomelo_profile\(\)[\s\S]*?\n\$\$;\n\n/,
+  /create (?:or replace )?function pomelo\.pomelo_profile\(\)[\s\S]*?\n\$\$;\n\n/,
   /grant execute on function pomelo\.pomelo_profile\(\) to authenticated;\n/,
 ];
 let sql = block[1];

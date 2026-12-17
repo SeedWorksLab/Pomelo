@@ -187,4 +187,74 @@ export const MIGRATIONS = [
       END;
     `,
   },
+  {
+    id: 9,
+    description: 'Local notebooks, their colored sections and section-bound notes',
+    sql: `
+      ALTER TABLE notes ADD COLUMN notebook_section_id TEXT;
+      CREATE INDEX notes_notebook_section_idx ON notes(notebook_section_id, pinned DESC, position, updated_at DESC, uuid)
+        WHERE deleted_at IS NULL AND trashed_at IS NULL;
+
+      CREATE TABLE notebooks (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL DEFAULT '' CHECK(length(name) <= 120),
+        parent_id TEXT REFERENCES notebooks(id) ON DELETE SET NULL,
+        position REAL NOT NULL DEFAULT 0,
+        archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0, 1)),
+        trashed_at TEXT,
+        deleted_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX notebooks_parent_idx ON notebooks(parent_id, position, updated_at DESC, id) WHERE deleted_at IS NULL;
+
+      CREATE TABLE notebook_sections (
+        id TEXT PRIMARY KEY NOT NULL,
+        notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,
+        name TEXT NOT NULL DEFAULT '' CHECK(length(name) <= 80),
+        color TEXT NOT NULL DEFAULT '#638645',
+        position REAL NOT NULL DEFAULT 0,
+        deleted_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX notebook_sections_notebook_idx ON notebook_sections(notebook_id, position, id) WHERE deleted_at IS NULL;
+    `,
+  },
+  {
+    id: 10,
+    description: 'Sync journal for notebooks and their sections',
+    sql: `
+      ALTER TABLE cloud_state ADD COLUMN notebook_cursor INTEGER NOT NULL DEFAULT 0;
+
+      CREATE TABLE notebook_sync (
+        kind TEXT NOT NULL CHECK(kind IN ('notebook','notebook_section')),
+        uuid TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        synced_version INTEGER NOT NULL DEFAULT 0,
+        remote_revision INTEGER NOT NULL DEFAULT 0,
+        base_json TEXT,
+        PRIMARY KEY(kind, uuid)
+      );
+      CREATE INDEX notebook_sync_pending ON notebook_sync(kind, uuid) WHERE version > synced_version;
+
+      INSERT OR IGNORE INTO notebook_sync(kind, uuid) SELECT 'notebook', id FROM notebooks;
+      INSERT OR IGNORE INTO notebook_sync(kind, uuid) SELECT 'notebook_section', id FROM notebook_sections;
+
+      CREATE TRIGGER notebooks_sync_insert AFTER INSERT ON notebooks BEGIN
+        INSERT OR IGNORE INTO notebook_sync(kind, uuid) VALUES ('notebook', NEW.id);
+      END;
+      CREATE TRIGGER notebooks_sync_update AFTER UPDATE ON notebooks BEGIN
+        INSERT OR IGNORE INTO notebook_sync(kind, uuid) VALUES ('notebook', NEW.id);
+        UPDATE notebook_sync SET version = version + 1 WHERE kind = 'notebook' AND uuid = NEW.id;
+      END;
+      CREATE TRIGGER notebook_sections_sync_insert AFTER INSERT ON notebook_sections BEGIN
+        INSERT OR IGNORE INTO notebook_sync(kind, uuid) VALUES ('notebook_section', NEW.id);
+      END;
+      CREATE TRIGGER notebook_sections_sync_update AFTER UPDATE ON notebook_sections BEGIN
+        INSERT OR IGNORE INTO notebook_sync(kind, uuid) VALUES ('notebook_section', NEW.id);
+        UPDATE notebook_sync SET version = version + 1 WHERE kind = 'notebook_section' AND uuid = NEW.id;
+      END;
+    `,
+  },
 ] as const;

@@ -31,6 +31,7 @@ interface NoteRow {
   workspace?: 'personal' | 'work';
   project_phase_id?: string | null;
   project_default?: number;
+  notebook_section_id?: string | null;
 }
 
 function rowToNote(row: NoteRow): Note {
@@ -42,6 +43,7 @@ function rowToNote(row: NoteRow): Note {
     labelId: row.label_id, trashedAt: row.trashed_at, formats: JSON.parse(row.format_json) as Note['formats'],
     workspace: (row as any).workspace ?? 'personal', projectPhaseId: (row as any).project_phase_id ?? null,
     projectDefault: ((row as any).project_default ?? 0) === 1,
+    notebookSectionId: (row as any).notebook_section_id ?? null,
   };
 }
 
@@ -54,7 +56,7 @@ export async function getNote(uuid: string, db?: SQLiteDatabase): Promise<Note |
   return row ? rowToNote(row) : null;
 }
 
-export type NoteFilter = boolean | 'trash' | { labelId: string } | { workspace: 'personal' | 'work' } | { projectPhaseId: string };
+export type NoteFilter = boolean | 'trash' | { labelId: string } | { workspace: 'personal' | 'work' } | { projectPhaseId: string } | { notebookSectionId: string };
 
 export async function getNotes(
   archived: NoteFilter, search: string, offset = 0, db?: SQLiteDatabase,
@@ -68,16 +70,19 @@ export async function getNotes(
     filter = 'trashed_at IS NOT NULL';
     await purgeExpiredTrash(new Date(), database);
   } else if (typeof archived === 'object' && 'labelId' in archived) {
-    filter = 'trashed_at IS NULL AND project_phase_id IS NULL AND label_id = ?';
+    filter = 'trashed_at IS NULL AND project_phase_id IS NULL AND notebook_section_id IS NULL AND label_id = ?';
     args.push(archived.labelId);
   } else if (typeof archived === 'object' && 'workspace' in archived) {
-    filter = 'trashed_at IS NULL AND archived = 0 AND project_phase_id IS NULL AND workspace = ?';
+    filter = 'trashed_at IS NULL AND archived = 0 AND project_phase_id IS NULL AND notebook_section_id IS NULL AND workspace = ?';
     args.push(archived.workspace);
   } else if (typeof archived === 'object' && 'projectPhaseId' in archived) {
     filter = 'trashed_at IS NULL AND project_phase_id = ?';
     args.push(archived.projectPhaseId);
+  } else if (typeof archived === 'object' && 'notebookSectionId' in archived) {
+    filter = 'trashed_at IS NULL AND notebook_section_id = ?';
+    args.push(archived.notebookSectionId);
   } else {
-    filter = 'trashed_at IS NULL AND archived = ? AND project_phase_id IS NULL';
+    filter = 'trashed_at IS NULL AND archived = ? AND project_phase_id IS NULL AND notebook_section_id IS NULL';
     args.push(archived ? 1 : 0);
   }
   const rows = await database.getAllAsync<NoteRow>(
@@ -85,7 +90,7 @@ export async function getNotes(
       created_at, updated_at, deleted_at, kind, items_json, background, label_id, trashed_at,
       (SELECT json_group_object(key, value) FROM json_each(notes.format_json)
         WHERE key IN ('title', 'body') OR (key GLOB 'paragraph:[0-9]*' AND CAST(substr(key, 11) AS INTEGER) < ?)) AS format_json,
-      workspace, project_phase_id, project_default FROM notes
+      workspace, project_phase_id, project_default, notebook_section_id FROM notes
       WHERE deleted_at IS NULL AND ${filter}
       AND (title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')
       ORDER BY pinned DESC, position ASC, updated_at DESC, uuid ASC LIMIT ? OFFSET ?`,
@@ -108,16 +113,16 @@ export async function createNote(input: NoteInput, db?: SQLiteDatabase): Promise
   const now = new Date().toISOString();
   // SQLite generates a random UUID v4 locally, with no native crypto dependency.
   const row = await database.getFirstAsync<{ uuid: string }>(
-    `INSERT INTO notes (uuid, title, body, created_at, updated_at, kind, items_json, background, label_id, format_json, position, workspace, project_phase_id, project_default)
+    `INSERT INTO notes (uuid, title, body, created_at, updated_at, kind, items_json, background, label_id, format_json, position, workspace, project_phase_id, project_default, notebook_section_id)
       VALUES (
         lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' ||
         substr(lower(hex(randomblob(2))), 2) || '-' ||
         substr('89ab', (abs(random()) & 3) + 1, 1) || substr(lower(hex(randomblob(2))), 2) ||
          '-' || lower(hex(randomblob(6))), ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        (SELECT COALESCE(MIN(position), 0) - 1 FROM notes), ?, ?, ?
+        (SELECT COALESCE(MIN(position), 0) - 1 FROM notes), ?, ?, ?, ?
       ) RETURNING uuid`, input.title, noteBody(input), now, now, input.kind ?? 'text',
      JSON.stringify(input.items ?? []), input.background ?? 'default', input.labelId ?? null, JSON.stringify(input.formats ?? {}),
-     input.workspace ?? 'personal', input.projectPhaseId ?? null, input.projectDefault ? 1 : 0,
+     input.workspace ?? 'personal', input.projectPhaseId ?? null, input.projectDefault ? 1 : 0, input.notebookSectionId ?? null,
   );
   if (!row) throw new Error('The note could not be saved.');
   return row.uuid;
@@ -178,7 +183,8 @@ export async function saveNoteDraft(input: NoteInput, base: Note | null): Promis
     return { ...saved, title: input.title, body: noteBody(input), kind: input.kind ?? 'text',
       background: input.background ?? 'default', items: input.items ?? [], formats: input.formats ?? {},
       workspace: input.workspace ?? saved.workspace ?? 'personal', projectPhaseId: input.projectPhaseId ?? saved.projectPhaseId ?? null,
-      projectDefault: input.projectDefault ?? saved.projectDefault ?? false };
+      projectDefault: input.projectDefault ?? saved.projectDefault ?? false,
+      notebookSectionId: input.notebookSectionId ?? saved.notebookSectionId ?? null };
   });
 }
 

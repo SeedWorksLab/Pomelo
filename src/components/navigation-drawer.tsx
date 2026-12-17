@@ -6,12 +6,16 @@ import { useNavigation } from 'expo-router';
 import { useAppTheme } from '../theme';
 import { useCloud } from '../cloud/provider';
 import { useReducedMotion } from './use-reduced-motion';
-import type { Label } from '../models/note';
+import type { Label, NoteViewKey } from '../models/note';
 import { useLanguage } from '../theme/language';
 import type { Project } from '../models/project';
+import type { Notebook } from '../models/notebook';
 import { getProjectDropTarget, moveProjectInList, type ProjectDropTarget } from '../services/project-order';
+import { getNotebookDropTarget, moveNotebookInList } from '../services/notebook-order';
 
-export type NoteSection = 'notes' | 'archive' | 'trash' | `label:${string}` | `project:${string}`;
+export type NoteSection = NoteViewKey;
+
+type TreeKind = 'project' | 'notebook';
 
 interface Props {
   visible: boolean;
@@ -19,17 +23,29 @@ interface Props {
   section: NoteSection;
   labels: Label[];
   projects?: Project[];
+  notebooks?: Notebook[];
   onAddLabel: () => void;
   onAddProject?: () => void;
   onOpenProject?: (id: string) => void;
   onDropProject?: (id: string, targetId: string, placement: ProjectDropTarget['placement']) => void;
+  onAddNotebook?: () => void;
+  onOpenNotebook?: (id: string) => void;
+  onDropNotebook?: (id: string, targetId: string, placement: ProjectDropTarget['placement']) => void;
   onClose: () => void;
   onSelect: (destination: NoteSection | 'settings') => void;
 }
 
 interface RowBounds { id: string; y: number; height: number }
 
-export function NavigationDrawer({ visible, overlay = false, section, labels, projects = [], onAddLabel, onAddProject, onOpenProject, onDropProject, onClose, onSelect }: Props) {
+const rowKey = (kind: TreeKind, id: string) => `${kind}:${id}`;
+const parseRowKey = (key: string): { kind: TreeKind; id: string } => {
+  const separator = key.indexOf(':');
+  return { kind: key.slice(0, separator) as TreeKind, id: key.slice(separator + 1) };
+};
+
+export function NavigationDrawer({ visible, overlay = false, section, labels, projects = [], notebooks = [],
+  onAddLabel, onAddProject, onOpenProject, onDropProject, onAddNotebook, onOpenNotebook, onDropNotebook,
+  onClose, onSelect }: Props) {
   const theme = useAppTheme();
   const { t } = useLanguage();
   const cloud = useCloud();
@@ -49,12 +65,14 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
   const rowRefs = useRef(new Map<string, View>());
   const scrollRef = useRef<ScrollView>(null);
   const projectsRef = useRef(projects);
+  const notebooksRef = useRef(notebooks);
   const onDropProjectRef = useRef(onDropProject);
-  const roots = projects.filter((p) => !p.parentId);
-  const childrenOf = (id: string) => projects.filter((p) => p.parentId === id);
+  const onDropNotebookRef = useRef(onDropNotebook);
 
   useEffect(() => { projectsRef.current = projects; }, [projects]);
+  useEffect(() => { notebooksRef.current = notebooks; }, [notebooks]);
   useEffect(() => { onDropProjectRef.current = onDropProject; }, [onDropProject]);
+  useEffect(() => { onDropNotebookRef.current = onDropNotebook; }, [onDropNotebook]);
 
   useEffect(() => {
     const animation = Animated.timing(animatedWidth, {
@@ -80,26 +98,26 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
     return () => listener.remove();
   }, [navigation, onClose, visible]);
 
-  const measureRow = (id: string) => {
-    const ref = rowRefs.current.get(id);
+  const measureRow = (key: string) => {
+    const ref = rowRefs.current.get(key);
     if (!ref) return;
     (ref as any).measureInWindow?.((_x: number, y: number, _w: number, height: number) => {
-      if (height > 0) rowBounds.current.set(id, { id, y, height });
+      if (height > 0) rowBounds.current.set(key, { id: key, y, height });
     });
   };
 
-  const registerRow = (id: string, ref: View | null) => {
+  const registerRow = (key: string, ref: View | null) => {
     if (!ref) {
-      rowRefs.current.delete(id);
-      rowBounds.current.delete(id);
+      rowRefs.current.delete(key);
+      rowBounds.current.delete(key);
       return;
     }
-    rowRefs.current.set(id, ref);
-    measureRow(id);
+    rowRefs.current.set(key, ref);
+    measureRow(key);
   };
 
   const measureAllRows = () => {
-    for (const id of rowRefs.current.keys()) measureRow(id);
+    for (const key of rowRefs.current.keys()) measureRow(key);
   };
 
   const clearDrag = () => {
@@ -110,14 +128,19 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
   };
 
   const updateDropTarget = (pageY: number) => {
-    const source = dragId.current;
-    if (!source) return;
-    const currentProjects = projectsRef.current;
-    for (const [id, bounds] of rowBounds.current) {
-      if (id === source) continue;
+    const sourceKey = dragId.current;
+    if (!sourceKey) return;
+    const { kind, id: sourceId } = parseRowKey(sourceKey);
+    for (const [key, bounds] of rowBounds.current) {
+      if (key === sourceKey || !key.startsWith(`${kind}:`)) continue;
       if (pageY >= bounds.y && pageY <= bounds.y + bounds.height) {
-        const next = getProjectDropTarget(currentProjects, source, id, pageY, bounds);
-        const resolved = next && moveProjectInList(currentProjects, source, next) ? next : null;
+        const targetId = key.slice(kind.length + 1);
+        const next = kind === 'project'
+          ? getProjectDropTarget(projectsRef.current, sourceId, targetId, pageY, bounds)
+          : getNotebookDropTarget(notebooksRef.current, sourceId, targetId, pageY, bounds);
+        const resolved = next && (kind === 'project'
+          ? moveProjectInList(projectsRef.current, sourceId, next)
+          : moveNotebookInList(notebooksRef.current, sourceId, next)) ? next : null;
         dropTargetRef.current = resolved;
         setDropTarget(resolved);
         return;
@@ -129,13 +152,17 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
     const source = dragId.current;
     const target = dropTargetRef.current;
     clearDrag();
-    if (source && target) onDropProjectRef.current?.(source, target.targetId, target.placement);
+    if (source && target) {
+      const { kind, id } = parseRowKey(source);
+      if (kind === 'project') onDropProjectRef.current?.(id, target.targetId, target.placement);
+      else onDropNotebookRef.current?.(id, target.targetId, target.placement);
+    }
   };
 
-  const beginDrag = (id: string) => {
+  const beginDrag = (key: string) => {
     measureAllRows();
-    dragId.current = id;
-    setDraggingId(id);
+    dragId.current = key;
+    setDraggingId(key);
     setDropTarget(null);
   };
 
@@ -163,23 +190,23 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
   // Web pointer drag: pointer down on row, global move/up.
   const webPending = useRef<{ id: string; pointerId: number; x: number; y: number; timer: ReturnType<typeof setTimeout> | null; active: boolean; pointerTypeIsMouse: boolean } | null>(null);
   const clearWebPending = () => {
-    const p = webPending.current;
-    if (p?.timer) clearTimeout(p.timer);
+    const pending = webPending.current;
+    if (pending?.timer) clearTimeout(pending.timer);
     webPending.current = null;
   };
   useEffect(() => {
     if (Platform.OS !== 'web') return;
-    const move = (e: PointerEvent) => {
-      const p = webPending.current;
-      if (p && !p.active) {
-        const dx = e.clientX - p.x;
-        const dy = e.clientY - p.y;
+    const move = (event: PointerEvent) => {
+      const pending = webPending.current;
+      if (pending && !pending.active) {
+        const dx = event.clientX - pending.x;
+        const dy = event.clientY - pending.y;
         if (Math.hypot(dx, dy) < 6) return;
-        if (p.pointerTypeIsMouse) {
+        if (pending.pointerTypeIsMouse) {
           // Mouse: drag starts on movement.
-          if (p.timer) { clearTimeout(p.timer); p.timer = null; }
-          p.active = true;
-          handlersRef.current?.beginDrag(p.id);
+          if (pending.timer) { clearTimeout(pending.timer); pending.timer = null; }
+          pending.active = true;
+          handlersRef.current?.beginDrag(pending.id);
         } else {
           // Touch/pen: if moved before hold timer, treat as scroll.
           clearWebPending();
@@ -187,16 +214,16 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
         }
       }
       if (dragId.current) {
-        e.preventDefault();
-        handlersRef.current?.updateDropTarget(e.clientY);
+        event.preventDefault();
+        handlersRef.current?.updateDropTarget(event.clientY);
       }
     };
-    const up = (e: PointerEvent) => {
-      const p = webPending.current;
-      if (p && !p.active) { clearWebPending(); return; }
+    const up = (event: PointerEvent) => {
+      const pending = webPending.current;
+      if (pending && !pending.active) { clearWebPending(); return; }
       clearWebPending();
       if (dragId.current) {
-        e.preventDefault();
+        event.preventDefault();
         handlersRef.current?.finishDrag();
       }
     };
@@ -211,34 +238,36 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
     };
   }, []);
 
-  const startWebPointer = (id: string, e: any) => {
+  const startWebPointer = (key: string, event: any) => {
     if (dragId.current) return;
-    const ne = e?.nativeEvent ?? e;
-    if (ne?.button !== 0) return;
+    const native = event?.nativeEvent ?? event;
+    if (native?.button !== 0) return;
     clearWebPending();
-    const pointerType = ne?.pointerType ?? 'mouse';
-    const pointerId = ne?.pointerId ?? 0;
-    const x = ne?.clientX ?? ne?.pageX ?? 0;
-    const y = ne?.clientY ?? ne?.pageY ?? 0;
+    const pointerType = native?.pointerType ?? 'mouse';
+    const pointerId = native?.pointerId ?? 0;
+    const x = native?.clientX ?? native?.pageX ?? 0;
+    const y = native?.clientY ?? native?.pageY ?? 0;
     if (pointerType === 'mouse') {
-      webPending.current = { id, pointerId, x, y, timer: null, active: false, pointerTypeIsMouse: true };
+      webPending.current = { id: key, pointerId, x, y, timer: null, active: false, pointerTypeIsMouse: true };
       return;
     }
     // Touch/pen: hold to start drag.
     const timer = setTimeout(() => {
-      const cur = webPending.current;
-      if (!cur || cur.id !== id) return;
-      cur.active = true;
-      handlersRef.current?.beginDrag(id);
+      const pending = webPending.current;
+      if (!pending || pending.id !== key) return;
+      pending.active = true;
+      handlersRef.current?.beginDrag(key);
     }, 250);
-    webPending.current = { id, pointerId, x, y, timer, active: false, pointerTypeIsMouse: false };
+    webPending.current = { id: key, pointerId, x, y, timer, active: false, pointerTypeIsMouse: false };
   };
 
-  const renderProjectRow = (project: Project, depth: 0 | 1) => {
-    const id = project.id;
-    const active = section === `project:${id}`;
-    const dragging = draggingId === id;
-    const target = dropTarget?.targetId === id ? dropTarget : null;
+  const draggingKind = draggingId ? parseRowKey(draggingId).kind : null;
+
+  const renderTreeRow = (item: Project | Notebook, depth: 0 | 1, kind: TreeKind) => {
+    const key = rowKey(kind, item.id);
+    const active = section === `${kind}:${item.id}`;
+    const dragging = draggingId === key;
+    const target = draggingKind === kind && dropTarget?.targetId === item.id ? dropTarget : null;
     const borderColor = theme.colors.primary;
     const indicatorStyle = target?.placement === 'before'
       ? { borderTopWidth: 2, borderTopColor: borderColor }
@@ -247,11 +276,17 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
         : target?.placement === 'inside'
           ? { borderColor, borderWidth: 2, backgroundColor: theme.colors.secondaryContainer }
           : undefined;
+    const label = item.name || (kind === 'project' ? 'Untitled project' : 'Untitled notebook');
+    const nestedLabel = kind === 'project' ? 'sub-project' : 'sub-notebook';
+    const icon = kind === 'project'
+      ? (depth === 0 ? 'folder-outline' : 'subdirectory-arrow-right')
+      : (depth === 0 ? 'notebook-outline' : 'book-open-outline');
+    const children = (kind === 'project' ? projects : notebooks).filter((entry) => entry.parentId === item.id);
     return (
       <View
-        key={id}
-        ref={(ref) => registerRow(id, ref)}
-        onLayout={() => measureRow(id)}
+        key={key}
+        ref={(ref) => registerRow(key, ref)}
+        onLayout={() => measureRow(key)}
         style={[
           { borderRadius: 12, marginHorizontal: 12, marginLeft: depth === 1 ? 44 : 12, marginRight: 12 },
           dragging ? { opacity: 0.45 } : null,
@@ -259,31 +294,32 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
         ]}
       >
         <Pressable
-          accessibilityLabel={`${project.name || 'Untitled project'}${depth === 1 ? ', sub-project' : ''}. Press and hold to drag.`}
-          accessibilityHint="Press and hold, then drag to reorder. Drag onto another project to make it a sub-project."
-          onLongPress={Platform.OS === 'web' ? undefined : () => beginDrag(id)}
+          accessibilityLabel={`${label}${depth === 1 ? `, ${nestedLabel}` : ''}. Press and hold to drag.`}
+          accessibilityHint={`Press and hold, then drag to reorder. Drag onto another ${kind} to make it a ${nestedLabel}.`}
+          onLongPress={Platform.OS === 'web' ? undefined : () => beginDrag(key)}
           delayLongPress={250}
-          disabled={!!draggingId && draggingId !== id}
+          disabled={!!draggingId && draggingId !== key}
           onPress={() => {
             if (draggingId) return;
-            onOpenProject?.(id);
+            if (kind === 'project') onOpenProject?.(item.id);
+            else onOpenNotebook?.(item.id);
           }}
           {...(Platform.OS === 'web' ? {
-            onPointerDown: (e: any) => startWebPointer(id, e),
+            onPointerDown: (event: any) => startWebPointer(key, event),
           } as any : {})}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 4 }}>
-            {depth === 0 && childrenOf(id).length > 0 && <IconButton
+            {depth === 0 && children.length > 0 && <IconButton
               size={18}
               style={{ margin: 0, marginRight: 2 }}
-              icon={collapsed[id] ? 'chevron-right' : 'chevron-down'}
-              accessibilityLabel={collapsed[id] ? 'Expand project' : 'Collapse project'}
-              onPress={() => setCollapsed((c) => ({ ...c, [id]: !c[id] }))}
+              icon={collapsed[key] ? 'chevron-right' : 'chevron-down'}
+              accessibilityLabel={collapsed[key] ? `Expand ${kind}` : `Collapse ${kind}`}
+              onPress={() => setCollapsed((state) => ({ ...state, [key]: !state[key] }))}
             />}
             <View style={{ flex: 1 }} pointerEvents="none">
               <Drawer.Item
-                label={project.name || 'Untitled project'}
-                icon={depth === 0 ? 'folder-outline' : 'subdirectory-arrow-right'}
+                label={label}
+                icon={icon}
                 style={{ marginHorizontal: 0 }}
                 active={active}
               />
@@ -291,17 +327,30 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
             <IconButton
               size={18}
               icon={dragging ? 'close' : 'drag'}
-              accessibilityLabel={dragging ? `Cancel moving ${project.name || 'project'}` : `Hold and drag ${project.name || 'project'}`}
+              accessibilityLabel={dragging ? `Cancel moving ${label}` : `Hold and drag ${label}`}
               disabled={!!draggingId && !dragging}
-              onLongPress={Platform.OS === 'web' ? undefined : () => beginDrag(id)}
+              onLongPress={Platform.OS === 'web' ? undefined : () => beginDrag(key)}
               delayLongPress={180}
               onPress={() => { if (dragging) clearDrag(); }}
-              {...(Platform.OS === 'web' ? { onPointerDown: (e: any) => { e?.stopPropagation?.(); startWebPointer(id, e); } } as any : {})}
+              {...(Platform.OS === 'web' ? { onPointerDown: (event: any) => { event?.stopPropagation?.(); startWebPointer(key, event); } } as any : {})}
             />
           </View>
         </Pressable>
       </View>
     );
+  };
+
+  const renderTree = (kind: TreeKind) => {
+    const items = kind === 'project' ? projects : notebooks;
+    return items.filter((item) => !item.parentId).map((item) => {
+      const key = rowKey(kind, item.id);
+      const kids = items.filter((entry) => entry.parentId === item.id);
+      const isCollapsed = !!collapsed[key];
+      return <View key={key}>
+        {renderTreeRow(item, 0, kind)}
+        {!isCollapsed && kids.map((child) => renderTreeRow(child, 1, kind))}
+      </View>;
+    });
   };
 
   return <Animated.View style={{ width: overlay ? drawerWidth : animatedWidth, overflow: 'hidden', ...(overlay ? { height: '100%' } : {}) }}
@@ -353,17 +402,19 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
               <Text variant="labelLarge">{t('projects')}</Text>
               {onAddProject && <IconButton icon="plus" size={18} accessibilityLabel={t('addProject')} onPress={onAddProject} />}
             </View>
-            {draggingId && <Text variant="labelSmall" style={{ marginHorizontal: theme.spacing[4], marginBottom: theme.spacing[2], color: theme.colors.onSurfaceVariant }}>
+            {draggingKind === 'project' && <Text variant="labelSmall" style={{ marginHorizontal: theme.spacing[4], marginBottom: theme.spacing[2], color: theme.colors.onSurfaceVariant }}>
               Drag to reorder. Drop on the middle of a project to nest it.
             </Text>}
-            {roots.map((project) => {
-              const kids = childrenOf(project.id);
-              const isCollapsed = !!collapsed[project.id];
-              return <View key={project.id}>
-                {renderProjectRow(project, 0)}
-                {!isCollapsed && kids.map((child) => renderProjectRow(child, 1))}
-              </View>;
-            })}
+            {renderTree('project')}
+            <Divider style={{ margin: theme.spacing[4] }} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginHorizontal: theme.spacing[4] }}>
+              <Text variant="labelLarge">{t('notebooks')}</Text>
+              {onAddNotebook && <IconButton icon="plus" size={18} accessibilityLabel={t('addNotebook')} onPress={onAddNotebook} />}
+            </View>
+            {draggingKind === 'notebook' && <Text variant="labelSmall" style={{ marginHorizontal: theme.spacing[4], marginBottom: theme.spacing[2], color: theme.colors.onSurfaceVariant }}>
+              Drag to reorder. Drop on the middle of a notebook to nest it.
+            </Text>}
+            {renderTree('notebook')}
             <Divider style={{ margin: theme.spacing[4] }} />
              <Drawer.Item label={t('settings')} icon="cog-outline" accessibilityLabel={t('settings')}
               onPress={() => onSelect('settings')} />

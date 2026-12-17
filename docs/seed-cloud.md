@@ -7,7 +7,9 @@ Seed Cloud. Backend SQL and rollout requirements are in
 [`release-plans/seed-cloud-backend.md`](../release-plans/seed-cloud-backend.md).
 Move that SQL into the central Supabase repository in a separately authorized
 backend task, test it, expose the `pomelo` schema, and deploy before enabling the
-client in a release.
+client in a release. For an already-deployed backend, apply the same additive SQL
+as a new migration; it upgrades note validation and adds notebook sync without
+replacing the existing note or project sync tables/RPCs.
 
 Set `EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY` from `.env.example` and rebuild.
 Only `sb_publishable_…` keys are accepted. This is a public API identifier, never
@@ -30,7 +32,11 @@ this report.
    installs the same account-isolated sync RPCs without the Seed app registry
    and profile tables. No hosted resources are modified by this repository.
 2. Expose `pomelo` in the project’s Data API schemas. Keep the migration’s RLS
-   and grants intact. Enable email/password Auth and provision your account.
+   and grants intact. Allow the note, project and notebook RPC paths in the
+   client network policy; the notebook paths are
+   `/rest/v1/rpc/pomelo_notebook_sync_push` and
+   `/rest/v1/rpc/pomelo_notebook_sync_pull`. Enable email/password Auth and
+   provision your account.
 3. In **Settings → Account → Custom Supabase**, enter the project’s HTTPS
    origin and its `sb_publishable_…` key. Do not enter a service-role key. Check
    the displayed server and upload notice before opting in, then sign in with
@@ -61,9 +67,11 @@ server for first-time custom setup.
 - Failed/aborted requests never acknowledge local versions. A newer local save
   during a request is reconciled against the sent snapshot, not marked synced.
 - Cursor advancement, remote shadows, note updates and conflict copies commit
-  in one SQLite transaction. App readers and writers share a queue, including web,
-  where Expo's exclusive transaction API is unavailable. Neither outgoing
-  snapshots nor the UI can read an uncommitted draft/download.
+  in one SQLite transaction. Notes, projects and notebook entities keep separate
+  cursors/revisions on the server, so syncing one kind cannot advance another.
+  App readers and writers share a queue, including web, where Expo's exclusive
+  transaction API is unavailable. Neither outgoing snapshots nor the UI can read
+  an uncommitted draft/download.
 - No at-rest encryption or end-to-end encryption is supplied. Seed Cloud can
   access synced plaintext; this is disclosed before upload. Existing server-side
   storage/backup protections are not an E2EE claim.
@@ -85,6 +93,9 @@ select a winning text edit.
   Both-deleted versions do not resurrect notes.
 - If a checklist union exceeds limits, both complete versions are preserved
   separately rather than truncating content.
+- Notebook and section records use the same conservative three-way field merge.
+  Note `notebookSectionId` membership is one more merged field; a missing remote
+  section/notebook reference does not delete the local entity.
 - The editor also merges against its opened snapshot when saving, so a remote
   download cannot be silently overwritten by an old open editor.
 
@@ -94,11 +105,13 @@ operation-level collaborative editing. It is not enabled by this release.
 
 ## Efficiency
 
-Only dirty notes are pushed. Writes are coalesced for 150 ms after a successful
-local save, with single-flight foreground sync. Each batch/page contains at most
-16 notes and is size-bounded. The backend indexes `(owner, revision)` and keeps a
-per-account monotonic head locked through commit; different owners do not share
-a global lock. Compare-and-swap conflicts return current remote records.
+Only dirty notes, project entities and notebook entities are pushed. Writes are
+coalesced for 150 ms after a successful local save, with single-flight
+foreground sync. Each note batch/page contains at most 16 notes; each notebook
+batch/page contains at most 32 entities. Both are size-bounded. The backend
+indexes `(owner, revision)` and keeps a per-account monotonic head locked through
+commit for each sync kind; different owners do not share a global lock.
+Compare-and-swap conflicts return current remote records.
 Identical retries do not allocate revisions. Successful pushes return compact
 UUID/revision acknowledgements instead of echoing note content. If many large
 conflicting remote notes exceed a response limit, the client retries smaller
@@ -113,10 +126,15 @@ This is not a measured latency/throughput guarantee; benchmark on real notebooks
 and Android devices before making performance claims.
 
 Synced fields: UUID, title, text, checklist IDs/text/completion/order, note kind,
-pin/archive/deletion state, timestamps, note order and built-in background choice.
-Imported images stay local; filesystem/blob URIs are never sent. A local image
-is not erased merely because the remote portable background is `default`.
-Theme/preview preferences stay device-local.
+pin/archive/deletion state, timestamps, note order, built-in background choice
+(including bundled image identifiers `background1`–`background3`) and optional
+`notebookSectionId` membership. Notebooks sync their UUID, name,
+one-level parent UUID, position, archived/trashed/deleted state and timestamps.
+Sections sync their UUID, notebook UUID, name, `#RRGGBB` color, position,
+deletion state and timestamps. Imported images stay local; filesystem/blob URIs
+are never sent. A local image is not erased merely because the remote portable
+background is `default`. Theme, preview preferences and per-view display modes
+stay device-local.
 
 Username and the own-account processed PNG are fetched through a dedicated,
 bounded Pomelo profile RPC, independently of initial notebook upload. No remote
@@ -129,8 +147,10 @@ Run `npm run check` and `npm run export:web`. Backend acceptance cases are in th
 handoff. Exercise Android and actual PostgREST in staging, including two devices,
 offline edits, expired sessions, process death/restart during push/pull, dropped
 acknowledgements, rapid local saves, sign-out during requests, conflict copies,
-large notebooks and profile changes. Inspect release traffic for origin/redirect
-and cookie enforcement. Test SQLite browser persistence separately with COOP/COEP.
+large notebooks, notebook/section moves and deletions, note membership changes
+and profile changes. Inspect release traffic for origin/redirect and cookie
+enforcement, including the notebook RPC paths. Test SQLite browser persistence
+separately with COOP/COEP.
 
 Do not prune tombstones or remote shadows without a designed restore/retention
 protocol. A server restore that regresses revisions fails closed; manual recovery

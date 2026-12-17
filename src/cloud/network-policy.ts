@@ -25,6 +25,8 @@ const ALLOWED_PATHS = new Set([
   '/auth/v1/user',
   '/rest/v1/rpc/pomelo_sync_push',
   '/rest/v1/rpc/pomelo_sync_pull',
+  '/rest/v1/rpc/pomelo_notebook_sync_push',
+  '/rest/v1/rpc/pomelo_notebook_sync_pull',
   '/rest/v1/rpc/pomelo_profile',
   '/rest/v1/rpc/pomelo_collaborate',
   '/rest/v1/rpc/seed_report_app_usage',
@@ -42,7 +44,8 @@ export function assertSeedCloudRequest(url: string, consent: boolean, custom?: C
     target.username || target.password || target.hash || url !== `${target.origin}${target.pathname}${target.search}` ||
     !queryAllowed ||
     (['/auth/v1/user', '/auth/v1/oauth/token'].includes(target.pathname) && !oauth) ||
-    (custom && !['/auth/v1/token', '/auth/v1/logout', '/rest/v1/rpc/pomelo_sync_push', '/rest/v1/rpc/pomelo_sync_pull'].includes(target.pathname)) ||
+    (custom && !['/auth/v1/token', '/auth/v1/logout', '/rest/v1/rpc/pomelo_sync_push', '/rest/v1/rpc/pomelo_sync_pull',
+      '/rest/v1/rpc/pomelo_notebook_sync_push', '/rest/v1/rpc/pomelo_notebook_sync_pull'].includes(target.pathname)) ||
     !ALLOWED_PATHS.has(target.pathname)
   ) {
     throw new Error('This request is outside the Seed Cloud boundary.');

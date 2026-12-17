@@ -9,7 +9,9 @@ mean a feature is available in the current app.
 Pomelo stores notes locally by default. It contacts the selected sync server
 after opt-in, GitHub when the user opens release notes or manually checks for
 updates, and GitHub automatically only if Android updates are enabled.
-Sync requires the compatible backend described in `docs/seed-cloud.md`.
+Sync requires the compatible backend described in `docs/seed-cloud.md`; with the
+upgraded backend it carries notes, notebooks, notebook sections and each note’s
+optional section membership.
 In-app updates require an official production-signed build. There are no
 third-party analytics, crash uploaders or remote fonts. After signing in to a
 Seed account, Pomelo reports the connection and aggregate notebook size to Seed
@@ -40,11 +42,13 @@ Users may choose Seed Cloud or provide the HTTPS origin of a compatible
 Supabase instance they trust. Using either service requires explicit consent
 before the first connection. Before sign-in or upload, show the selected host
 and explain that it receives the credentials or session material used to sign
-in there and the note data chosen for sync. The server operator can read synced
-notes; Pomelo does not provide end-to-end encryption.
+in there and the notes, notebooks and sections chosen for sync. The server
+operator can read synced note and notebook content; Pomelo does not provide
+end-to-end encryption.
 
 A custom instance must provide compatible Pomelo sync endpoints and per-user
-access controls. Accept a public publishable key, never a service-role key.
+access controls, including the notebook-entity RPCs in addition to note/project
+sync. Accept a public publishable key, never a service-role key.
 Allow only the confirmed HTTPS origin and the required Auth and Pomelo RPC
 paths. A server setting is not permission to contact arbitrary URLs. Do not
 follow redirects. Bind sessions and sync state to the exact origin and account;
@@ -73,9 +77,12 @@ ignored and never blocks local saving or note sync.
 ### Sync transport
 
 `src/cloud/network-policy.ts` permits only the exact official or user-confirmed
-HTTPS origin, narrow Auth endpoints, the Pomelo RPCs and the shared Seed usage
-report. It rejects URL credentials, alternate ports/hosts, fragments, unknown
-paths and queries other than exact Auth grant/local-logout parameters.
+HTTPS origin, narrow Auth endpoints, the Pomelo note/project/notebook RPCs and
+the shared Seed usage report. The notebook paths are
+`/rest/v1/rpc/pomelo_notebook_sync_push` and
+`/rest/v1/rpc/pomelo_notebook_sync_pull`. It rejects URL credentials, alternate
+ports/hosts, fragments, unknown paths and queries other than exact Auth
+grant/local-logout parameters.
 `src/cloud/transport.ts` is the sole sync transport. The Seed account profile
 and usage RPCs are not used for custom servers.
 
@@ -106,12 +113,17 @@ a specific purpose and explicit consent.
 
 Remote Pomelo tables need per-user RLS, narrowly granted RPCs, registration in
 `public.seed_apps`, and schema exposure in the central `../Supabase` repository.
-The SQL handoff is `release-plans/seed-cloud-backend.md`. This change does not
+The SQL handoff is `release-plans/seed-cloud-backend.md`; its additive upgrade
+adds notebook/section tables and RPCs plus optional note `notebookSectionId`
+membership without replacing deployed note or project sync. This change does not
 modify or deploy that backend. No E2EE is implemented; cloud plaintext access is
 disclosed before opt-in. Imported images, device preferences, labels and
-recoverable Trash are not synced. Supported formatting and indentation sync
-only for notes deliberately shared with collaborators. Permanent
-deletion uses the existing sync tombstone when sync is enabled.
+per-view display modes are not synced. Bundled image background identifiers sync
+as portable names; imported image files stay on the device. Note, notebook and section deletion state
+(and notebook trash state) sync as tombstones so devices agree; local recoverable
+Trash presentation remains device-local. Supported formatting and indentation
+sync only for notes deliberately shared with collaborators. Permanent deletion
+uses the existing sync tombstone when sync is enabled.
 
 ## Shared notes
 

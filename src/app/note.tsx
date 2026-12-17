@@ -39,10 +39,11 @@ function closeEditor() {
 }
 
 export default function NoteScreen() {
-  const { uuid, kind: requestedKind, labelId, shared, workspace, projectPhaseId } = useLocalSearchParams<{ uuid?: string; kind?: string; labelId?: string; shared?: string; workspace?: string; projectPhaseId?: string }>();
+  const { uuid, kind: requestedKind, labelId, shared, workspace, projectPhaseId, notebookSectionId } = useLocalSearchParams<{ uuid?: string; kind?: string; labelId?: string; shared?: string; workspace?: string; projectPhaseId?: string; notebookSectionId?: string }>();
   if (shared) return <SharedEditorLoader key={shared} id={shared} />;
   return <EditorLoader key={uuid ?? requestedKind ?? 'new'} uuid={uuid} labelId={labelId}
-    kind={requestedKind === 'checklist' ? 'checklist' : 'text'} workspace={workspace === 'work' ? 'work' : 'personal'} projectPhaseId={projectPhaseId} />;
+    kind={requestedKind === 'checklist' ? 'checklist' : 'text'} workspace={workspace === 'work' ? 'work' : 'personal'}
+    projectPhaseId={projectPhaseId} notebookSectionId={notebookSectionId} />;
 }
 
 function SharedEditorLoader({ id }: { id: string }) {
@@ -63,7 +64,7 @@ function SharedEditorLoader({ id }: { id: string }) {
   return <NoteEditor note={asEditorNote(record.record.note)} newKind={record.record.note.kind} shared={{ id, initial: record }} />;
 }
 
-function EditorLoader({ uuid, kind, labelId, workspace, projectPhaseId }: { uuid?: string; kind: Note['kind']; labelId?: string; workspace: 'personal' | 'work'; projectPhaseId?: string }) {
+function EditorLoader({ uuid, kind, labelId, workspace, projectPhaseId, notebookSectionId }: { uuid?: string; kind: Note['kind']; labelId?: string; workspace: 'personal' | 'work'; projectPhaseId?: string; notebookSectionId?: string }) {
   const [note, setNote] = useState<Note | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -79,11 +80,11 @@ function EditorLoader({ uuid, kind, labelId, workspace, projectPhaseId }: { uuid
     {failed ? <Text accessibilityLiveRegion="polite">Could not open this note. Go back and try again.</Text>
       : <ActivityIndicator accessibilityLabel="Opening note" />}
   </NoteEditorFrame>;
-  return <NoteEditor note={note} newKind={kind} initialLabelId={labelId} initialWorkspace={workspace} projectPhaseId={projectPhaseId} />;
+  return <NoteEditor note={note} newKind={kind} initialLabelId={labelId} initialWorkspace={workspace} projectPhaseId={projectPhaseId} notebookSectionId={notebookSectionId} />;
 }
 
-function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPhaseId, shared }: {
-  note: Note | null; newKind: Note['kind']; initialLabelId?: string; initialWorkspace?: 'personal' | 'work'; projectPhaseId?: string; shared?: { id: string; initial: SharedNote };
+function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPhaseId, notebookSectionId, shared }: {
+  note: Note | null; newKind: Note['kind']; initialLabelId?: string; initialWorkspace?: 'personal' | 'work'; projectPhaseId?: string; notebookSectionId?: string; shared?: { id: string; initial: SharedNote };
 }) {
   const theme = useAppTheme();
   const { t } = useLanguage();
@@ -97,6 +98,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     workspace: note?.workspace ?? initialWorkspace ?? 'personal',
     projectPhaseId: note?.projectPhaseId ?? projectPhaseId ?? null,
     projectDefault: note?.projectDefault ?? false,
+    notebookSectionId: note?.notebookSectionId ?? notebookSectionId ?? null,
   }));
   const [isPinned, setIsPinned] = useState(note?.pinned ?? false);
   const [isArchived, setIsArchived] = useState(note?.archived ?? false);
@@ -204,7 +206,8 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
         sharedSession.replace(next.record);
         const fields = { title: current.title, body: current.kind === 'text' ? current.body : '', kind: current.kind,
           items: current.items, background: current.background, formats: current.formats ?? {}, labelId: null,
-          workspace: current.workspace ?? 'personal', projectPhaseId: current.projectPhaseId ?? null, projectDefault: current.projectDefault ?? false };
+          workspace: current.workspace ?? 'personal', projectPhaseId: current.projectPhaseId ?? null, projectDefault: current.projectDefault ?? false,
+          notebookSectionId: current.notebookSectionId ?? null };
         latest.current = fields as Required<NoteInput>;
         setDraft(fields as Required<NoteInput>);
         history.reset();
@@ -224,7 +227,8 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
         if (!live || !current || !autosave.replaceBase(current)) return;
         const fields = { title: current.title, body: current.kind === 'text' ? current.body : '', kind: current.kind,
           items: current.items, background: current.background, formats: current.formats ?? {}, labelId: current.labelId ?? null,
-          workspace: current.workspace ?? 'personal', projectPhaseId: current.projectPhaseId ?? null, projectDefault: current.projectDefault ?? false };
+          workspace: current.workspace ?? 'personal', projectPhaseId: current.projectPhaseId ?? null, projectDefault: current.projectDefault ?? false,
+          notebookSectionId: current.notebookSectionId ?? null };
         latest.current = fields as Required<NoteInput>;
         setDraft(fields as Required<NoteInput>);
         history.reset();
@@ -403,7 +407,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
         blurTimer.current = null;
         setFocusItem(null); setField(itemKey(item.id));
         const layout = itemLayouts.current.get(item.id);
-        if (layout) checklistScroll.current?.scrollTo({ y: Math.max(0, layout.y - theme.spacing[8]), animated: true });
+        if (Platform.OS !== 'web' && layout) checklistScroll.current?.scrollTo({ y: Math.max(0, layout.y - theme.spacing[8]), animated: true });
       }}
       onBlur={() => {
         const key = itemKey(item.id);
@@ -593,8 +597,8 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
               </Text>
               {kind === 'checklist' && <Button mode="text" icon="checkbox-marked-circle-outline" onPress={() => { closeMore(); setItems(uncheckAll, 'uncheck-all'); }}>Uncheck all items</Button>}
               {kind === 'checklist' && <Button mode="text" icon="delete-sweep-outline" onPress={() => { closeMore(); setAction('items'); }}>Delete checked items</Button>}
-              {!shared && !draft.projectPhaseId && <Button mode="text" icon="swap-horizontal" onPress={() => { closeMore(); edit({ workspace: draft.workspace === 'work' ? 'personal' : 'work' }, 'workspace'); }}>{`${t('moveTo')} ${t(draft.workspace === 'work' ? 'personal' : 'work')}`}</Button>}
-              {autosave.uuid && !shared && <Button mode="text" icon="delete-outline" onPress={() => { closeMore(); setAction('note'); }}>Delete note</Button>}
+              {!shared && !draft.projectPhaseId && !draft.notebookSectionId && <Button mode="text" icon="swap-horizontal" onPress={() => { closeMore(); edit({ workspace: draft.workspace === 'work' ? 'personal' : 'work' }, 'workspace'); }}>{`${t('moveTo')} ${t(draft.workspace === 'work' ? 'personal' : 'work')}`}</Button>}
+              {autosave.uuid && !shared && <Button mode="text" icon="delete-outline" onPress={() => { closeMore(); setAction('note'); }}>Move to trash</Button>}
               <Button mode="text" icon="magnify" onPress={() => { closeMore(); setError('Search in note is not available yet.'); }}>Search in note</Button>
             </Animated.View>
           </View>

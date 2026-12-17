@@ -45,7 +45,7 @@ export function CloudSettings() {
       const selected = provider === 'custom' ? parseCustomCloud(origin, publishableKey) : undefined;
       await cloud.client.signIn(email, secret, consent, selected);
     }
-    catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not sign in.'); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
   };
   return <View style={{ gap: theme.spacing[3] }}>
     <Text variant="titleMedium">Note sync</Text>
@@ -62,7 +62,7 @@ export function CloudSettings() {
       {provider === 'seed' && oauthClientId() && <Button mode="contained" disabled={!consent || cloud.busy || loading}
         onPress={async () => {
           try { const fields = await beginSeedLogin(); if (fields) await cloud.client.signInWithSeed(fields); }
-          catch { setError('Could not complete Seed sign-in. Please try again.'); }
+          catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
         }}>{t('signIn')}</Button>}
       <SegmentedButtons value={provider} onValueChange={(value) => {
         setProvider(value); setEmail(''); setPassword(''); setConsent(false); setError('');
@@ -99,8 +99,9 @@ export function CloudSettings() {
       {!cloud.busy && cloud.error && <Button onPress={() => void cloud.client.signOut()}>Clear saved sign-in</Button>}
     </>}
     {Platform.OS === 'web' && !hostedWeb() && <Text>Browser sessions are memory-only. Sign in again after reloading.</Text>}
-    <Text accessibilityLiveRegion="polite" style={{ color: cloud.error || error ? theme.colors.error : theme.colors.onSurface }}>
-      {error || cloud.error || cloud.message}
+    {cloud.error ? <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.error }}>Sync error: {cloud.error}</Text> : null}
+    <Text accessibilityLiveRegion="polite" style={{ color: error ? theme.colors.error : theme.colors.onSurface }}>
+      {error || cloud.message}
     </Text>
   </View>;
 }

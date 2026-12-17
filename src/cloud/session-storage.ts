@@ -11,7 +11,8 @@ const oauthCacheKey = 'pomelo.seed-oauth.tab';
 const options: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
-// Browser credentials are deliberately memory-only, not localStorage/SQLite.
+// Browser OAuth refresh tokens are persisted in hosted-origin localStorage so a web session
+// survives tab closes (like native SecureStore). Access-token cache stays session-only.
 export async function readRefreshToken(): Promise<string | null> {
   return Platform.OS === 'web' ? null : SecureStore.getItemAsync(key, options);
 }
@@ -38,6 +39,10 @@ export async function removeCustomSession(): Promise<void> {
 }
 function hostedStorage() {
   return Platform.OS === 'web' && typeof window !== 'undefined' && window.location.origin === HOSTED_ORIGIN
+    ? window.localStorage : null;
+}
+function hostedSessionStorage() {
+  return Platform.OS === 'web' && typeof window !== 'undefined' && window.location.origin === HOSTED_ORIGIN
     ? window.sessionStorage : null;
 }
 export async function readOAuthRefresh(clientId: string): Promise<string | null> {
@@ -54,18 +59,21 @@ export async function writeOAuthRefresh(clientId: string, token: string): Promis
 export async function removeOAuthRefresh(): Promise<void> {
   if (Platform.OS === 'web') {
     const storage = hostedStorage();
+    const session = hostedSessionStorage();
     storage?.removeItem(oauthKey);
     storage?.removeItem(oauthCacheKey);
+    session?.removeItem(oauthKey);
+    session?.removeItem(oauthCacheKey);
   }
   else await SecureStore.deleteItemAsync(oauthKey, options);
 }
 export function cacheOAuthAccess(clientId: string, value: { accessToken: string; owner: string; expiresAt: number }) {
   const { accessToken, owner, expiresAt } = value;
-  try { hostedStorage()?.setItem(oauthCacheKey, JSON.stringify({ clientId, accessToken, owner, expiresAt })); }
+  try { hostedSessionStorage()?.setItem(oauthCacheKey, JSON.stringify({ clientId, accessToken, owner, expiresAt })); }
   catch { /* Cached startup is optional; the verified session is still usable. */ }
 }
 export function readOAuthAccess(clientId: string, owner: string) {
-  const raw = hostedStorage()?.getItem(oauthCacheKey);
+  const raw = hostedSessionStorage()?.getItem(oauthCacheKey);
   if (!raw) return null;
   const data: unknown = JSON.parse(raw);
   if (!isRecord(data) || data.clientId !== clientId || data.owner !== owner

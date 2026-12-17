@@ -1,15 +1,16 @@
 import { SeedCloudClient } from '../../src/cloud/client';
 import { cloudRequest, CloudHttpError, CloudResponseLimitError } from '../../src/cloud/transport';
 import { readCustomSession, readRefreshToken, removeRefreshToken, storeCustomSession, storeRefreshToken } from '../../src/cloud/session-storage';
-import { applyRemotePage, applyRemoteProjectPage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, getPendingProjectEntities, hasPendingNotes, hasPendingProjectEntities, setCloudEnabled } from '../../src/database/cloud-sync';
+import { applyRemoteNotebookPage, applyRemotePage, applyRemoteProjectPage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, getPendingNotebookEntities, getPendingProjectEntities, hasPendingNotes, hasPendingNotebookEntities, hasPendingProjectEntities, setCloudEnabled } from '../../src/database/cloud-sync';
 import { prepareSeedUsageReport } from '../../src/cloud/usage';
 import type { SyncNote } from '../../src/cloud/sync-model';
+import type { PendingNotebookEntity, SyncNotebookEntity } from '../../src/cloud/notebook-sync-model';
 
 jest.mock('../../src/cloud/transport', () => ({
   cloudRequest: jest.fn(),
   CloudHttpError: class extends Error {
     status: number;
-    constructor(code: number) { super('HTTP error'); this.status = code; }
+    constructor(code: number, detail = 'HTTP error') { super(detail); this.status = code; }
   },
   CloudResponseLimitError: class extends Error {},
 }));
@@ -21,8 +22,11 @@ jest.mock('../../src/cloud/usage', () => ({
   prepareSeedUsageReport: jest.fn().mockResolvedValue(null),
 }));
 jest.mock('../../src/database/cloud-sync', () => ({
-  applyRemotePage: jest.fn(), applyRemoteProjectPage: jest.fn(), bindCloudOwner: jest.fn(), getBoundOrigin: jest.fn(), getCloudState: jest.fn(), getPendingNotes: jest.fn(), getPendingProjectEntities: jest.fn(), setCloudEnabled: jest.fn(),
+  applyRemotePage: jest.fn(), applyRemoteProjectPage: jest.fn(), applyRemoteNotebookPage: jest.fn(),
+  bindCloudOwner: jest.fn(), getBoundOrigin: jest.fn(), getCloudState: jest.fn(), getPendingNotes: jest.fn(),
+  getPendingProjectEntities: jest.fn(), getPendingNotebookEntities: jest.fn(), setCloudEnabled: jest.fn(),
   hasPendingNotes: jest.fn().mockResolvedValue(false), hasPendingProjectEntities: jest.fn().mockResolvedValue(false),
+  hasPendingNotebookEntities: jest.fn().mockResolvedValue(false),
 }));
 const owner = '928d18a6-39fa-4e21-a2ab-071d493a6729';
 const session = {
@@ -34,20 +38,29 @@ const note: SyncNote = {
   deletedAt: null, kind: 'text', items: [], background: 'default', position: 1,
 };
 const pending = { version: 1, baseRevision: 0, note };
+const notebookEntity: SyncNotebookEntity = {
+  kind: 'notebook', uuid: 'c3b0c7b1-6aa2-4a37-af6f-cb5c4a76c1d2', name: 'Reading', parentId: null,
+  position: 1, archived: false, trashedAt: null, deletedAt: null,
+  createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+};
+const pendingNotebook: PendingNotebookEntity = { kind: 'notebook', uuid: notebookEntity.uuid, version: 1, baseRevision: 0, entity: notebookEntity };
 const http = jest.mocked(cloudRequest);
 let client: SeedCloudClient;
 beforeEach(() => {
   jest.resetAllMocks();
   jest.useFakeTimers({ now: new Date('2026-11-23T12:00:00.000Z') });
   client = new SeedCloudClient();
-  jest.mocked(getCloudState).mockResolvedValue({ owner, cursor: 0, enabled: 1, projectCursor: 0 });
+  jest.mocked(getCloudState).mockResolvedValue({ owner, cursor: 0, enabled: 1, projectCursor: 0, notebookCursor: 0 });
   jest.mocked(getBoundOrigin).mockResolvedValue(null);
   jest.mocked(getPendingNotes).mockResolvedValue([]);
   jest.mocked(getPendingProjectEntities).mockResolvedValue([]);
+  jest.mocked(getPendingNotebookEntities).mockResolvedValue([]);
   jest.mocked(hasPendingNotes).mockImplementation(async () => !!(await getPendingNotes()).length);
   jest.mocked(hasPendingProjectEntities).mockImplementation(async () => !!(await getPendingProjectEntities()).length);
+  jest.mocked(hasPendingNotebookEntities).mockImplementation(async () => !!(await getPendingNotebookEntities()).length);
   jest.mocked(applyRemotePage).mockResolvedValue(false);
   jest.mocked(applyRemoteProjectPage).mockResolvedValue(false);
+  jest.mocked(applyRemoteNotebookPage).mockResolvedValue(false);
   http.mockImplementation(async (path) => {
     if (path.startsWith('/auth/v1/token')) return session;
     if (path.endsWith('pomelo_profile')) return { username: 'Citrus', picture: null };
@@ -55,6 +68,8 @@ beforeEach(() => {
     if (path.endsWith('pomelo_sync_pull')) return { records: [], cursor: 0, more: false };
     if (path.endsWith('pomelo_project_sync_push')) return [];
     if (path.endsWith('pomelo_project_sync_pull')) return { records: [], cursor: 0, more: false };
+    if (path.endsWith('pomelo_notebook_sync_push')) return [];
+    if (path.endsWith('pomelo_notebook_sync_pull')) return { records: [], cursor: 0, more: false };
     if (path.endsWith('seed_report_app_usage')) return null;
     if (path.startsWith('/auth/v1/logout')) return null;
     throw new Error(`Unexpected path: ${path}`);
@@ -92,7 +107,46 @@ it('leaves pending records untouched when push fails', async () => {
     ? Promise.reject(new Error('offline')) : original(path, ...args));
   await client.signIn('user@example.test', 'secret', true);
   expect(applyRemotePage).not.toHaveBeenCalled();
-  expect(client.getSnapshot().error).toContain('Local edits are safe');
+  expect(client.getSnapshot().error).toBe('offline');
+});
+
+it('shows the exact error reported by the sync RPC in Account settings', async () => {
+  const original = http.getMockImplementation()!;
+  http.mockImplementation((path, ...args) => path.endsWith('pomelo_sync_pull')
+    ? Promise.reject(new CloudHttpError(400, 'Invalid note or revision'))
+    : original(path, ...args));
+  await client.signIn('user@example.test', 'secret', true);
+  expect(client.getSnapshot().error).toBe('Invalid note or revision');
+});
+
+it('pushes notebooks and their sections before notes', async () => {
+  jest.mocked(getPendingNotebookEntities).mockResolvedValueOnce([pendingNotebook]).mockResolvedValue([]);
+  jest.mocked(getPendingNotes).mockResolvedValueOnce([pending]).mockResolvedValue([]);
+  const original = http.getMockImplementation()!;
+  const calls: string[] = [];
+  http.mockImplementation((path, ...args) => {
+    calls.push(path);
+    if (path.endsWith('pomelo_notebook_sync_push')) return Promise.resolve([{ accepted: true, kind: 'notebook', uuid: notebookEntity.uuid, revision: 1 }]);
+    return original(path, ...args);
+  });
+  await client.signIn('user@example.test', 'secret', true);
+  const push = http.mock.calls.find(([path]) => path.endsWith('pomelo_notebook_sync_push'));
+  expect(push?.[1]).toEqual({ p_changes: [{ expected_revision: 0, entity: notebookEntity }] });
+  expect(applyRemoteNotebookPage).toHaveBeenCalledWith(owner, [], undefined, [pendingNotebook], expect.any(Function));
+  expect(calls.findIndex((path) => path.endsWith('pomelo_notebook_sync_push')))
+    .toBeLessThan(calls.findIndex((path) => path.endsWith('pomelo_sync_push')));
+  expect(client.getSnapshot().error).toBe('');
+});
+
+it('keeps note sync working but shows the exact 404 when notebook RPCs are missing', async () => {
+  jest.mocked(getPendingNotes).mockResolvedValueOnce([pending]).mockResolvedValue([]);
+  const original = http.getMockImplementation()!;
+  http.mockImplementation((path, ...args) => path.endsWith('pomelo_notebook_sync_pull')
+    ? Promise.reject(new CloudHttpError(404, 'Could not find the function public.pomelo_notebook_sync_pull'))
+    : original(path, ...args));
+  await client.signIn('user@example.test', 'secret', true);
+  expect(http.mock.calls.some(([path]) => path.endsWith('pomelo_sync_push'))).toBe(true);
+  expect(client.getSnapshot().error).toBe('Could not find the function public.pomelo_notebook_sync_pull');
 });
 
 it('continues note sync when project sync RPCs are missing on an older server', async () => {
@@ -195,7 +249,7 @@ it('prevents late responses from applying after sign-out and disables automatic 
   expect(http).not.toHaveBeenCalled();
 });
 it('does not restore a disabled notebook even when a stale keychain credential remains', async () => {
-  jest.mocked(getCloudState).mockResolvedValue({ owner, cursor: 0, enabled: 0, projectCursor: 0 });
+  jest.mocked(getCloudState).mockResolvedValue({ owner, cursor: 0, enabled: 0, projectCursor: 0, notebookCursor: 0 });
   jest.mocked(readRefreshToken).mockResolvedValue('stale-refresh');
   await client.restore();
   expect(readRefreshToken).not.toHaveBeenCalled();

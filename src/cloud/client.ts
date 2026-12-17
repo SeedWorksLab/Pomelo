@@ -1,9 +1,11 @@
-import { applyRemotePage, applyRemoteProjectPage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, getPendingProjectEntities, hasPendingNotes, hasPendingProjectEntities, setCloudEnabled } from '../database/cloud-sync';
+import { applyRemoteNotebookPage, applyRemotePage, applyRemoteProjectPage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, getPendingNotebookEntities, getPendingProjectEntities, hasPendingNotes, hasPendingNotebookEntities, hasPendingProjectEntities, setCloudEnabled } from '../database/cloud-sync';
 import { notifyNotesChanged } from '../services/note-events';
 import { CloudHttpError, CloudResponseLimitError, cloudRequest } from './transport';
 import { isRecord, parseRemoteNote, UUID } from './validation';
 import { parseRemoteEntity } from './project-validation';
+import { parseRemoteNotebookEntity } from './notebook-validation';
 import type { PendingEntity, RemoteEntity } from './project-sync-model';
+import type { PendingNotebookEntity, RemoteNotebookEntity } from './notebook-sync-model';
 import { readCustomSession, readRefreshToken, removeCustomSession, removeRefreshToken, storeCustomSession, storeRefreshToken } from './session-storage';
 import type { PendingNote, RemoteNote } from './sync-model';
 import { parseCustomCloud, SEED_CLOUD_ORIGIN, type CustomCloud } from './network-policy';
@@ -177,8 +179,10 @@ export class SeedCloudClient {
       this.consent = false;
       if (error instanceof CloudHttpError && [400, 401, 403].includes(error.status)) await this.clearCredential();
       if (this.generation !== generation) return;
-      this.update({ error: error instanceof CloudHttpError ? 'Sign-in failed. Check the server and your credentials.' :
-        error instanceof Error ? error.message : 'Could not sign in.', message: 'Your local notes have not been removed.' });
+      this.update({
+        error: error instanceof Error ? error.message : String(error),
+        message: 'Your local notes have not been removed.',
+      });
     } finally {
       this.authenticating = false;
       if (this.generation === generation) this.update({ busy: false });
@@ -259,8 +263,102 @@ export class SeedCloudClient {
     this.running = (async () => {
       // Bound one run so a large notebook cannot monopolize the JS thread.
       let projectSyncAvailable = true;
+      let notebookSyncAvailable = true;
       for (let round = 0; round < 64 && allowed(); round++) {
         this.again = false;
+        // Sync notebook structure first so note.notebookSectionId references resolve.
+        // Older servers may not have these RPCs; keep note sync working and surface
+        // the exact failure in Account settings until the backend is upgraded.
+        if (notebookSyncAvailable) try {
+          const pendingNotebooks = (await getPendingNotebookEntities()).slice(0, this.pushLimit);
+          if (!allowed()) return;
+          if (pendingNotebooks.length) {
+            let value: unknown;
+            try {
+              value = await this.authorized('/rest/v1/rpc/pomelo_notebook_sync_push', {
+                p_changes: pendingNotebooks.map((entry) => ({ expected_revision: entry.baseRevision, entity: entry.entity })),
+              });
+            } catch (error) {
+              if (error instanceof CloudHttpError && error.status === 404) {
+                notebookSyncAvailable = false;
+                this.update({ error: error.message });
+                throw error;
+              }
+              if (error instanceof CloudResponseLimitError && this.pushLimit > 1) {
+                this.pushLimit = Math.max(1, Math.floor(this.pushLimit / 2));
+                continue;
+              }
+              throw error;
+            }
+            if (!Array.isArray(value) || value.length !== pendingNotebooks.length) throw new Error('Invalid notebook sync acknowledgement.');
+            const seenN = new Set<string>();
+            const acknowledgedN: PendingNotebookEntity[] = [];
+            const recordsN: RemoteNotebookEntity[] = [];
+            for (const entry of value as unknown[]) {
+              if (!isRecord(entry) || typeof entry.accepted !== 'boolean') throw new Error('Invalid notebook sync acknowledgement.');
+              if (entry.accepted) {
+                if (typeof entry.uuid !== 'string' || !UUID.test(entry.uuid) || typeof entry.kind !== 'string'
+                  || !Number.isSafeInteger(entry.revision) || Number(entry.revision) < 1 || seenN.has(`${entry.kind}:${entry.uuid}`)) {
+                  throw new Error('Invalid notebook sync acknowledgement.');
+                }
+                seenN.add(`${entry.kind}:${entry.uuid}`);
+                const pendingEntry = pendingNotebooks.find((c) => c.entity.uuid === entry.uuid && c.entity.kind === entry.kind);
+                if (!pendingEntry) throw new Error('Invalid notebook sync acknowledgement.');
+                acknowledgedN.push(pendingEntry);
+              } else {
+                const record = parseRemoteNotebookEntity(entry.record);
+                const key = `${record.entity.kind}:${record.entity.uuid}`;
+                if (seenN.has(key) || !pendingNotebooks.some((c) => c.entity.uuid === record.entity.uuid && c.entity.kind === record.entity.kind)) {
+                  throw new Error('Invalid notebook sync acknowledgement.');
+                }
+                seenN.add(key);
+                recordsN.push(record);
+              }
+            }
+            if (seenN.size !== pendingNotebooks.length) throw new Error('Invalid notebook sync acknowledgement.');
+            if (await applyRemoteNotebookPage(owner, recordsN, undefined, acknowledgedN, allowed)) notifyNotesChanged('cloud');
+            if (!allowed()) return;
+            if (acknowledgedN.length < pendingNotebooks.length || await hasPendingNotebookEntities()) this.again = true;
+            continue;
+          }
+          const notebookState = await getCloudState();
+          if (!allowed()) return;
+          if (notebookState.owner !== owner) throw new Error('Cloud access changed. Sync stopped.');
+          let notebookPage: unknown;
+          try {
+            notebookPage = await this.authorized('/rest/v1/rpc/pomelo_notebook_sync_pull', { p_cursor: notebookState.notebookCursor ?? 0 });
+          } catch (error) {
+            if (error instanceof CloudHttpError && error.status === 404) {
+              notebookSyncAvailable = false;
+              this.update({ error: error.message });
+              throw error;
+            }
+            throw error;
+          }
+          if (!isRecord(notebookPage) || !Array.isArray(notebookPage.records) || notebookPage.records.length > 32
+            || !Number.isSafeInteger(notebookPage.cursor) || Number(notebookPage.cursor) < (notebookState.notebookCursor ?? 0)
+            || typeof notebookPage.more !== 'boolean') throw new Error('Invalid notebook sync page.');
+          const notebookRecords: RemoteNotebookEntity[] = (notebookPage.records as unknown[]).map(parseRemoteNotebookEntity);
+          const seenNotebookIds = new Set<string>();
+          let previousNotebook = notebookState.notebookCursor ?? 0;
+          for (const record of notebookRecords) {
+            const key = `${record.entity.kind}:${record.entity.uuid}`;
+            if (record.revision <= previousNotebook || record.revision > Number(notebookPage.cursor) || seenNotebookIds.has(key)) {
+              throw new Error('Invalid notebook sync ordering.');
+            }
+            seenNotebookIds.add(key);
+            previousNotebook = record.revision;
+          }
+          if (notebookPage.more && (!notebookRecords.length || Number(notebookPage.cursor) <= (notebookState.notebookCursor ?? 0))) {
+            throw new Error('Invalid notebook sync cursor.');
+          }
+          if (!allowed()) return;
+          if (await applyRemoteNotebookPage(owner, notebookRecords, Number(notebookPage.cursor), [], allowed)) notifyNotesChanged('cloud');
+          if (!allowed()) return;
+          if (notebookPage.more || this.again || await hasPendingNotebookEntities()) { this.again = true; continue; }
+        } catch (error) {
+          if (!(error instanceof CloudHttpError && !notebookSyncAvailable && error.status === 404)) throw error;
+        }
         // Sync project structure first so note.projectPhaseId references resolve.
         // Project sync RPCs may be absent on servers that haven't applied the project migration yet;
         // skip project sync in that case so note sync still works.
@@ -396,11 +494,12 @@ export class SeedCloudClient {
         if (page.more && (!records.length || Number(page.cursor) <= state.cursor)) throw new Error('Invalid sync cursor.');
         if (!allowed()) return;
         if (await applyRemotePage(owner, records, Number(page.cursor), [], allowed)) notifyNotesChanged('cloud');
-           if (!page.more && !this.again && !(await hasPendingNotes())) {
-           if (!this.custom && Date.now() - this.profileAt > 300_000) await this.loadProfile();
+        if (!page.more && !this.again && !(await hasPendingNotes())
+          && (!notebookSyncAvailable || !(await hasPendingNotebookEntities()))) {
+          if (!this.custom && Date.now() - this.profileAt > 300_000) await this.loadProfile();
           if (this.again) continue;
           this.pushLimit = 16;
-           if (allowed()) this.update({ lastSyncedAt: new Date().toISOString(), message: this.custom ? 'Synced with your Supabase server.' : 'Synced with Seed Cloud.' });
+          if (allowed()) this.update({ lastSyncedAt: new Date().toISOString(), message: this.custom ? 'Synced with your Supabase server.' : 'Synced with Seed Cloud.' });
           // Informational only: fire and forget so a portal outage cannot fail sync.
           if (!this.custom) void this.reportUsage(false).catch(() => undefined);
           return;
@@ -410,9 +509,7 @@ export class SeedCloudClient {
     })().catch((error: unknown) => {
       if (!allowed()) return;
       this.update({
-        error: error instanceof CloudHttpError && [400, 401, 403].includes(error.status)
-           ? 'Sync access failed. You may need to sign out and sign in again.'
-          : 'Could not sync. Local edits are safe and queued; retrying while the app is open.',
+        error: error instanceof Error ? error.message : String(error),
         message: 'Local saving is still available.',
       });
     }).finally(() => {
