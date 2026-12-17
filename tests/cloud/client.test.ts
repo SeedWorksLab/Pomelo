@@ -5,6 +5,7 @@ import { applyRemoteNotebookPage, applyRemotePage, applyRemoteProjectPage, bindC
 import { prepareSeedUsageReport } from '../../src/cloud/usage';
 import type { SyncNote } from '../../src/cloud/sync-model';
 import type { PendingNotebookEntity, SyncNotebookEntity } from '../../src/cloud/notebook-sync-model';
+import type { PendingEntity, SyncEntity } from '../../src/cloud/project-sync-model';
 
 jest.mock('../../src/cloud/transport', () => ({
   cloudRequest: jest.fn(),
@@ -44,6 +45,12 @@ const notebookEntity: SyncNotebookEntity = {
   createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
 };
 const pendingNotebook: PendingNotebookEntity = { kind: 'notebook', uuid: notebookEntity.uuid, version: 1, baseRevision: 0, entity: notebookEntity };
+const projectEntity: SyncEntity = {
+  kind: 'project', uuid: '6ab8e7f0-6a2f-4c59-9d50-7df6b6ff4e61', name: 'Studio', status: 'active',
+  parentId: null, position: 1, archived: false, trashedAt: null, deletedAt: null,
+  createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+};
+const pendingProject: PendingEntity = { kind: 'project', uuid: projectEntity.uuid, version: 1, baseRevision: 0, entity: projectEntity };
 const http = jest.mocked(cloudRequest);
 let client: SeedCloudClient;
 beforeEach(() => {
@@ -132,9 +139,26 @@ it('pushes notebooks and their sections before notes', async () => {
   await client.signIn('user@example.test', 'secret', true);
   const push = http.mock.calls.find(([path]) => path.endsWith('pomelo_notebook_sync_push'));
   expect(push?.[1]).toEqual({ p_changes: [{ expected_revision: 0, entity: notebookEntity }] });
-  expect(applyRemoteNotebookPage).toHaveBeenCalledWith(owner, [], undefined, [pendingNotebook], expect.any(Function));
+  expect(applyRemoteNotebookPage).toHaveBeenCalledWith(
+    owner, [{ revision: 1, entity: notebookEntity }], undefined, [pendingNotebook], expect.any(Function),
+  );
   expect(calls.findIndex((path) => path.endsWith('pomelo_notebook_sync_push')))
     .toBeLessThan(calls.findIndex((path) => path.endsWith('pomelo_sync_push')));
+  expect(client.getSnapshot().error).toBe('');
+});
+
+it('advances the project journal on an accepted project push', async () => {
+  jest.mocked(getPendingProjectEntities).mockResolvedValueOnce([pendingProject]).mockResolvedValue([]);
+  const original = http.getMockImplementation()!;
+  http.mockImplementation((path, ...args) => path.endsWith('pomelo_project_sync_push')
+    ? Promise.resolve([{ accepted: true, kind: 'project', uuid: projectEntity.uuid, revision: 1 }])
+    : original(path, ...args));
+  await client.signIn('user@example.test', 'secret', true);
+  const push = http.mock.calls.find(([path]) => path.endsWith('pomelo_project_sync_push'));
+  expect(push?.[1]).toEqual({ p_changes: [{ expected_revision: 0, entity: projectEntity }] });
+  expect(applyRemoteProjectPage).toHaveBeenCalledWith(
+    owner, [{ revision: 1, entity: projectEntity }], undefined, [pendingProject], expect.any(Function),
+  );
   expect(client.getSnapshot().error).toBe('');
 });
 

@@ -251,12 +251,8 @@ export default function NotesScreen() {
     }} />;
 
   return (
-     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
-       {overlayDrawer && menu && <>
-         <StatusBar style="light" />
-         <View pointerEvents="none" style={[styles.systemEdge, { top: 0, height: insets.top, backgroundColor: theme.colors.backdrop }]} />
-         <View pointerEvents="none" style={[styles.systemEdge, { bottom: 0, height: insets.bottom, backgroundColor: theme.colors.backdrop }]} />
-       </>}
+    <View style={styles.screen}>
+      <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
       <View style={styles.workspace}>
        {!overlayDrawer && drawer}
        <View style={styles.main} importantForAccessibility={overlayDrawer && menu ? 'no-hide-descendants' : 'auto'}>
@@ -377,13 +373,17 @@ export default function NotesScreen() {
        </View>}
        </>}
        </View>
-       {overlayDrawer && menu && <Pressable accessibilityLabel="Close navigation menu" accessibilityRole="button"
-         onPress={() => setMenu(false)} style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.backdrop, zIndex: 1 }]} />}
-       {overlayDrawer && <View pointerEvents={menu ? 'auto' : 'none'} style={[styles.overlay, { width: Math.min(320, width * 0.8) }]}>
-         {drawer}
-       </View>}
        </View>
-       <Portal>
+      </SafeAreaView>
+      {overlayDrawer && menu && <>
+        <StatusBar style="light" />
+        <Pressable accessibilityLabel="Close navigation menu" accessibilityRole="button"
+          onPress={() => setMenu(false)} style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.backdrop, zIndex: 10 }]} />
+      </>}
+      {overlayDrawer && <View pointerEvents={menu ? 'auto' : 'none'} style={[styles.overlay, { width: Math.min(320, width * 0.8), zIndex: 12 }]}>
+        {drawer}
+      </View>}
+      <Portal>
          <Dialog visible={addingLabel} dismissable={!savingLabel} onDismiss={() => setAddingLabel(false)}>
            <Dialog.Title>New label</Dialog.Title>
            <Dialog.Content>
@@ -486,7 +486,7 @@ export default function NotesScreen() {
            </Dialog.Actions>
          </Dialog>
        </Portal>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -495,6 +495,5 @@ const styles = StyleSheet.create({
   workspace: { flex: 1, flexDirection: 'row', overflow: 'hidden' },
   main: { flex: 1, minWidth: 0, overflow: 'hidden' },
   grid: { flex: 1 },
-  overlay: { position: 'absolute', top: 0, bottom: 0, left: 0, zIndex: 2 },
-  systemEdge: { position: 'absolute', left: 0, right: 0, zIndex: 1 },
+  overlay: { position: 'absolute', top: 0, bottom: 0, left: 0 },
 });

@@ -304,6 +304,10 @@ export class SeedCloudClient {
                 seenN.add(`${entry.kind}:${entry.uuid}`);
                 const pendingEntry = pendingNotebooks.find((c) => c.entity.uuid === entry.uuid && c.entity.kind === entry.kind);
                 if (!pendingEntry) throw new Error('Invalid notebook sync acknowledgement.');
+                // Accepted writes must be applied like remote records so the local
+                // sync journal advances past them; otherwise they stay dirty and
+                // the next pass pushes the same batch forever.
+                recordsN.push({ revision: Number(entry.revision), entity: pendingEntry.entity });
                 acknowledgedN.push(pendingEntry);
               } else {
                 const record = parseRemoteNotebookEntity(entry.record);
@@ -388,6 +392,9 @@ export class SeedCloudClient {
                 seenP.add(`${entry.kind}:${entry.uuid}`);
                 const pendingEntry = pendingProjects.find((c) => c.entity.uuid === entry.uuid && c.entity.kind === entry.kind);
                 if (!pendingEntry) throw new Error('Invalid project sync acknowledgement.');
+                // Accepted writes must advance the local journal just like remote
+                // records; otherwise they remain pending in every later pass.
+                recordsP.push({ revision: Number(entry.revision), entity: pendingEntry.entity });
                 acknowledgedP.push(pendingEntry);
               } else {
                 const record = parseRemoteEntity(entry.record);
