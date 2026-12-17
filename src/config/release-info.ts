@@ -7,7 +7,7 @@ export interface ReleaseInfo {
 }
 
 export const releaseInfo: ReleaseInfo = {
-  version: '0.5.2',
-  versionCode: 8,
-  releasedAt: '2026-12-15T10:57:33.354Z',
+  version: '0.5.3',
+  versionCode: 9,
+  releasedAt: '2026-12-17T08:20:40.339Z',
 };
