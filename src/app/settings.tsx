@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { KeyboardAwareScrollView } from '../components/keyboard-aware-scroll-view';
 import { Button, List, SegmentedButtons, Text } from 'react-native-paper';
@@ -23,9 +23,9 @@ export default function SettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
-  const [cutoffDraft, setCutoffDraft] = useState(preferences.cutoff);
+  const [cutoffDraft, setCutoffDraft] = useState<number | null>(null);
   const lock = useRef(false);
-  useEffect(() => { setCutoffDraft(preferences.cutoff); }, [preferences.cutoff]);
+  const cutoffValue = cutoffDraft ?? preferences.cutoff;
   const save = async (value: Preferences) => {
     if (lock.current) return;
     lock.current = true;
@@ -74,9 +74,9 @@ export default function SettingsScreen() {
         onPress={() => void save({ ...preferences, scheme: id })} />;
     })}
     <Text variant="titleMedium">Note preview cutoff</Text>
-    <CutoffSlider value={cutoffDraft} disabled={saving}
+    <CutoffSlider value={cutoffValue} disabled={saving}
       onChange={setCutoffDraft}
-      onCommit={(cutoff) => { setCutoffDraft(cutoff); if (cutoff !== preferences.cutoff) void save({ ...preferences, cutoff }); }} />
+      onCommit={(cutoff) => { setCutoffDraft(null); if (cutoff !== preferences.cutoff) void save({ ...preferences, cutoff }); }} />
     <Text variant="titleMedium">{t('defaultWorkspace')}</Text>
     <SegmentedButtons value={preferences.defaultWorkspace} onValueChange={(value) => void save({ ...preferences, defaultWorkspace: value as 'personal' | 'work' })}
       buttons={[{ value: 'personal', label: t('personal'), disabled: saving }, { value: 'work', label: t('work'), disabled: saving }]} />

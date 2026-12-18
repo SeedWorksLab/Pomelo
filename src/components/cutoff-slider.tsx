@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { PanResponder, Platform, View } from 'react-native';
+import { createElement, useEffect, useRef, useState } from 'react';
+import { Platform, View } from 'react-native';
 import { Text } from 'react-native-paper';
 import { useAppTheme } from '../theme';
 
@@ -20,69 +20,42 @@ export function CutoffSlider({ value, disabled, onChange, onCommit }: {
   const [width, setWidth] = useState(0);
   const widthRef = useRef(0);
   const valueRef = useRef(value);
-  valueRef.current = value;
-  const pending = useRef<number | null>(null);
+  useEffect(() => { valueRef.current = value; }, [value]);
 
   const valueForX = (x: number) => {
     const w = widthRef.current;
     if (w <= 0) return valueRef.current;
-    const ratio = Math.min(1, Math.max(0, x / w));
-    return clamp(MIN + ratio * (MAX - MIN));
+    const r = Math.min(1, Math.max(0, x / w));
+    return clamp(MIN + r * (MAX - MIN));
   };
 
-  const responder = useRef(PanResponder.create({
-    onStartShouldSetPanResponder: () => !disabled,
-    onMoveShouldSetPanResponder: () => !disabled,
-    onPanResponderGrant: (event) => {
-      const next = valueForX(event.nativeEvent.locationX);
-      pending.current = next;
-      onChange(next);
-    },
-    onPanResponderMove: (event, gesture) => {
-      // locationX can be flaky during move on some platforms; derive from initial touch + dx.
-      const startX = event.nativeEvent.locationX - gesture.dx;
-      const next = valueForX(startX + gesture.dx);
-      if (next !== pending.current) {
-        pending.current = next;
-        onChange(next);
-      }
-    },
-    onPanResponderRelease: () => {
-      const next = pending.current ?? valueRef.current;
-      pending.current = null;
-      onCommit(next);
-    },
-    onPanResponderTerminate: () => {
-      const next = pending.current ?? valueRef.current;
-      pending.current = null;
-      onCommit(next);
-    },
-  })).current;
+  const handleX = (x: number, commit: boolean) => {
+    if (disabled) return;
+    const next = valueForX(x);
+    onChange(next);
+    if (commit) onCommit(next);
+  };
 
   const ratio = (clamp(value) - MIN) / (MAX - MIN);
   const thumbSize = 20;
   const thumbX = width > 0 ? ratio * width : 0;
 
   if (Platform.OS === 'web') {
-    // Native range input gives smooth, accessible sliding on web.
     return <View style={{ gap: 8 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
         <Text variant="bodyMedium">{value} {value === 1 ? 'line' : 'lines'}</Text>
         <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{MIN}–{MAX}</Text>
       </View>
-      {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (require('react') as typeof import('react')).createElement('input', {
-          type: 'range', min: MIN, max: MAX, step: 1, value,
-          disabled,
-          onChange: (e: any) => onChange(clamp(Number(e.target.value))),
-          onMouseUp: (e: any) => onCommit(clamp(Number(e.target.value))),
-          onTouchEnd: (e: any) => onCommit(clamp(Number(e.target.value))),
-          onKeyUp: (e: any) => onCommit(clamp(Number(e.target.value))),
-          style: { width: '100%', accentColor: theme.colors.primary, cursor: disabled ? 'default' : 'pointer' },
-          'aria-label': 'Note preview cutoff',
-        })
-      }
+      {createElement('input', {
+        type: 'range', min: MIN, max: MAX, step: 1, value,
+        disabled,
+        onChange: (e: unknown) => onChange(clamp(Number((e as { target: { value: string } }).target.value))),
+        onMouseUp: (e: unknown) => onCommit(clamp(Number((e as { target: { value: string } }).target.value))),
+        onTouchEnd: (e: unknown) => onCommit(clamp(Number((e as { target: { value: string } }).target.value))),
+        onKeyUp: (e: unknown) => onCommit(clamp(Number((e as { target: { value: string } }).target.value))),
+        style: { width: '100%', accentColor: theme.colors.primary, cursor: disabled ? 'default' : 'pointer' },
+        'aria-label': 'Note preview cutoff',
+      })}
     </View>;
   }
 
@@ -93,7 +66,12 @@ export function CutoffSlider({ value, disabled, onChange, onCommit }: {
     </View>
     <View
       onLayout={(e) => { const w = e.nativeEvent.layout.width; widthRef.current = w; setWidth(w); }}
-      {...(!disabled ? responder.panHandlers : {})}
+      onStartShouldSetResponder={() => !disabled}
+      onMoveShouldSetResponder={() => !disabled}
+      onResponderGrant={(e) => handleX(e.nativeEvent.locationX, false)}
+      onResponderMove={(e) => handleX(e.nativeEvent.locationX, false)}
+      onResponderRelease={(e) => handleX(e.nativeEvent.locationX, true)}
+      onResponderTerminate={(e) => handleX(e.nativeEvent.locationX, true)}
       style={{ height: 32, justifyContent: 'center' }}
       accessibilityRole="adjustable"
       accessibilityLabel="Note preview cutoff"
