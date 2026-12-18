@@ -30,8 +30,8 @@ export async function loadPreferences(db?: SQLiteDatabase): Promise<Preferences>
   const value = JSON.parse(row.value) as Partial<Preferences>;
   return {
     mode: value.mode === 'light' || value.mode === 'dark' ? value.mode : 'system',
-    cutoff: typeof value.cutoff === 'number' && Number.isFinite(value.cutoff)
-      ? Math.min(32, Math.max(1, Math.round(value.cutoff)))
+    cutoff: typeof value.cutoff === 'number' && Number.isInteger(value.cutoff) && value.cutoff >= 1 && value.cutoff <= 32
+      ? value.cutoff
       : 5,
     defaultWorkspace: value.defaultWorkspace === 'work' ? 'work' : 'personal',
     scheme: isScheme(value.scheme) ? value.scheme : 'pomelo',
