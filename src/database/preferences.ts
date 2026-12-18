@@ -30,7 +30,9 @@ export async function loadPreferences(db?: SQLiteDatabase): Promise<Preferences>
   const value = JSON.parse(row.value) as Partial<Preferences>;
   return {
     mode: value.mode === 'light' || value.mode === 'dark' ? value.mode : 'system',
-    cutoff: value.cutoff === 3 || value.cutoff === 8 ? value.cutoff : 5,
+    cutoff: typeof value.cutoff === 'number' && Number.isFinite(value.cutoff)
+      ? Math.min(32, Math.max(1, Math.round(value.cutoff)))
+      : 5,
     defaultWorkspace: value.defaultWorkspace === 'work' ? 'work' : 'personal',
     scheme: isScheme(value.scheme) ? value.scheme : 'pomelo',
   };
@@ -38,7 +40,7 @@ export async function loadPreferences(db?: SQLiteDatabase): Promise<Preferences>
 
 export async function savePreferences(value: Preferences, db?: SQLiteDatabase): Promise<void> {
   if (!db) return serializeWrite(async () => savePreferences(value, await getDatabase()));
-  if (!['system', 'light', 'dark'].includes(value.mode) || ![3, 5, 8].includes(value.cutoff)
+  if (!['system', 'light', 'dark'].includes(value.mode) || !Number.isInteger(value.cutoff) || value.cutoff < 1 || value.cutoff > 32
     || !['personal', 'work'].includes(value.defaultWorkspace) || !isScheme(value.scheme)) {
     throw new Error('Invalid appearance settings.');
   }

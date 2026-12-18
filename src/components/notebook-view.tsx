@@ -7,6 +7,7 @@ import {
 } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddNoteActions } from './add-note-actions';
+import { QuickNoteComposer } from './quick-note-composer';
 import { AutoDismissTextInput } from './auto-dismiss-text-input';
 import { NoteCard } from './note-card';
 import { NoteColorPicker } from './note-color-picker';
@@ -286,6 +287,10 @@ export function NotebookView({ notebookId, search, displayMode, onClose, onChang
 
     {!!error && <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.error, paddingHorizontal: theme.spacing[4], paddingBottom: theme.spacing[2] }}>{error}</Text>}
 
+    {Platform.OS === 'web' && section && <View style={{ paddingHorizontal: theme.spacing[4], paddingTop: theme.spacing[3], paddingBottom: theme.spacing[2] }}>
+      <QuickNoteComposer notebookSectionId={section.id} onCreated={() => { void refresh(); }} onError={setError} />
+    </View>}
+
     <View ref={gridRef} style={styles.grid} onLayout={(event) => {
       setGridWidth(event.nativeEvent.layout.width);
       layoutChanged();
@@ -316,7 +321,7 @@ export function NotebookView({ notebookId, search, displayMode, onClose, onChang
         />}
     </View>
 
-    {section && <View style={{ position: 'absolute', right: theme.spacing[4] + insets.right, bottom: theme.spacing[4] + insets.bottom }}>
+    {Platform.OS !== 'web' && section && <View style={{ position: 'absolute', right: theme.spacing[4] + insets.right, bottom: theme.spacing[4] + insets.bottom }}>
       <AddNoteActions expanded={adding} onToggle={() => setAdding(!adding)} onAdd={(kind) => {
         setAdding(false);
         router.push({ pathname: '/note', params: { kind, notebookSectionId: section.id } });

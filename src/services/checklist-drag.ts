@@ -72,3 +72,4 @@ export function checklistDropTarget(targets: readonly ChecklistDropTarget[], cen
   }
   return closest;
 }
+

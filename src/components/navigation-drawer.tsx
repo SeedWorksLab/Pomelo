@@ -120,7 +120,10 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
     for (const key of rowRefs.current.keys()) measureRow(key);
   };
 
+  const suppressNextClick = useRef(false);
+
   const clearDrag = () => {
+    if (dragId.current) suppressNextClick.current = true;
     dragId.current = null;
     dropTargetRef.current = null;
     setDraggingId(null);
@@ -243,6 +246,7 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
     const native = event?.nativeEvent ?? event;
     if (native?.button !== 0) return;
     clearWebPending();
+    suppressNextClick.current = false;
     const pointerType = native?.pointerType ?? 'mouse';
     const pointerId = native?.pointerId ?? 0;
     const x = native?.clientX ?? native?.pageX ?? 0;
@@ -282,6 +286,17 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
       ? (depth === 0 ? 'folder-outline' : 'subdirectory-arrow-right')
       : (depth === 0 ? 'notebook-outline' : 'book-open-outline');
     const children = (kind === 'project' ? projects : notebooks).filter((entry) => entry.parentId === item.id);
+    const open = () => {
+      if (draggingId) return;
+      if (suppressNextClick.current) {
+        suppressNextClick.current = false;
+        return;
+      }
+      if (kind === 'project') onOpenProject?.(item.id);
+      else onOpenNotebook?.(item.id);
+    };
+    const rowLabel = `${label}${depth === 1 ? `, ${nestedLabel}` : ''}`;
+    const dragHint = `Press and hold, then drag to reorder. Drag onto another ${kind} to make it a ${nestedLabel}.`;
     return (
       <View
         key={key}
@@ -293,49 +308,58 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
           indicatorStyle,
         ]}
       >
-        <Pressable
-          accessibilityLabel={`${label}${depth === 1 ? `, ${nestedLabel}` : ''}. Press and hold to drag.`}
-          accessibilityHint={`Press and hold, then drag to reorder. Drag onto another ${kind} to make it a ${nestedLabel}.`}
-          onLongPress={Platform.OS === 'web' ? undefined : () => beginDrag(key)}
-          delayLongPress={250}
-          disabled={!!draggingId && draggingId !== key}
-          onPress={() => {
-            if (draggingId) return;
-            if (kind === 'project') onOpenProject?.(item.id);
-            else onOpenNotebook?.(item.id);
-          }}
-          {...(Platform.OS === 'web' ? {
-            onPointerDown: (event: any) => startWebPointer(key, event),
-          } as any : {})}
-        >
-          <View style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 4 }}>
-            {depth === 0 && children.length > 0 && <IconButton
-              size={18}
-              style={{ margin: 0, marginRight: 2 }}
-              icon={collapsed[key] ? 'chevron-right' : 'chevron-down'}
-              accessibilityLabel={collapsed[key] ? `Expand ${kind}` : `Collapse ${kind}`}
-              onPress={() => setCollapsed((state) => ({ ...state, [key]: !state[key] }))}
-            />}
-            <View style={{ flex: 1 }} pointerEvents="none">
+        <View style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 4 }}>
+          {depth === 0 && children.length > 0 && <IconButton
+            size={18}
+            style={{ margin: 0, marginRight: 2 }}
+            icon={collapsed[key] ? 'chevron-right' : 'chevron-down'}
+            accessibilityLabel={collapsed[key] ? `Expand ${kind}` : `Collapse ${kind}`}
+            onPress={() => setCollapsed((state) => ({ ...state, [key]: !state[key] }))}
+          />}
+          <View style={{ flex: 1 }}>
+            {Platform.OS === 'web' ? (
               <Drawer.Item
                 label={label}
                 icon={icon}
                 style={{ marginHorizontal: 0 }}
                 active={active}
+                accessibilityLabel={rowLabel}
+                accessibilityHint={dragHint}
+                disabled={!!draggingId && draggingId !== key}
+                onPress={open}
+                {...({ onPointerDown: (event: any) => startWebPointer(key, event) } as any)}
               />
-            </View>
-            <IconButton
-              size={18}
-              icon={dragging ? 'close' : 'drag'}
-              accessibilityLabel={dragging ? `Cancel moving ${label}` : `Hold and drag ${label}`}
-              disabled={!!draggingId && !dragging}
-              onLongPress={Platform.OS === 'web' ? undefined : () => beginDrag(key)}
-              delayLongPress={180}
-              onPress={() => { if (dragging) clearDrag(); }}
-              {...(Platform.OS === 'web' ? { onPointerDown: (event: any) => { event?.stopPropagation?.(); startWebPointer(key, event); } } as any : {})}
-            />
+            ) : (
+              <Pressable
+                accessibilityLabel={`${rowLabel}. Press and hold to drag.`}
+                accessibilityHint={dragHint}
+                onLongPress={() => beginDrag(key)}
+                delayLongPress={250}
+                disabled={!!draggingId && draggingId !== key}
+                onPress={open}
+              >
+                <View pointerEvents="none">
+                  <Drawer.Item
+                    label={label}
+                    icon={icon}
+                    style={{ marginHorizontal: 0 }}
+                    active={active}
+                  />
+                </View>
+              </Pressable>
+            )}
           </View>
-        </Pressable>
+          <IconButton
+            size={18}
+            icon={dragging ? 'close' : 'drag'}
+            accessibilityLabel={dragging ? `Cancel moving ${label}` : `Hold and drag ${label}`}
+            disabled={!!draggingId && !dragging}
+            onLongPress={Platform.OS === 'web' ? undefined : () => beginDrag(key)}
+            delayLongPress={180}
+            onPress={() => { if (dragging) clearDrag(); }}
+            {...(Platform.OS === 'web' ? { onPointerDown: (event: any) => { event?.stopPropagation?.(); startWebPointer(key, event); } } as any : {})}
+          />
+        </View>
       </View>
     );
   };

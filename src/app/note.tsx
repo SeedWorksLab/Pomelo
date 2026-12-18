@@ -14,7 +14,7 @@ import { useAppTheme } from '../theme';
 import { backgroundColor, backgroundImage, defaultImageOpacity, localImageOptions, withImageOpacity } from '../theme/backgrounds';
 import { importBackground } from '../integrations/local-images';
 import { changeIndent, checklistGroupEnd, deleteCompleted, insertItemAfter, moveChecklistGroup, removeChecklistItem, setGroupDone, splitChecklist, uncheckAll, updateItem } from '../services/checklist-service';
-import { checklistAutoScrollStep, checklistDropTarget, idleDrag, type ChecklistDragLimits, type ChecklistDragState, type Point } from '../services/checklist-drag';
+import { checklistAutoScrollStep, checklistDropTarget, idleDrag, type ChecklistDragState, type Point } from '../services/checklist-drag';
 import { dragTouchStyle } from '../components/drag-touch-style';
 import { showChecklistItemActions } from '../services/checklist-item-actions';
 import { ChecklistDragHandle } from '../components/checklist-drag-handle';
@@ -37,6 +37,12 @@ import { KeyboardAwareScrollView } from '../components/keyboard-aware-scroll-vie
 function closeEditor() {
   if (router.canGoBack()) router.back();
   else router.replace('/');
+}
+
+interface ChecklistDragGeometry {
+  id: string;
+  startCenter: number;
+  targets: { id: string; center: number }[];
 }
 
 export default function NoteScreen() {
@@ -150,6 +156,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
   const contentHeightRef = useRef(0);
   const viewportRef = useRef<{ top: number; height: number } | null>(null);
   const scrollAdjustRef = useRef(0);
+  const geometryRef = useRef<ChecklistDragGeometry | null>(null);
   const dragPointRef = useRef<Point | null>(null);
   const dragStateRef = useRef<ChecklistDragState>(idleDrag);
   const autoScrollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -157,43 +164,6 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     if (autoScrollRef.current) clearInterval(autoScrollRef.current);
     autoScrollRef.current = null;
   }, []);
-  const beginDrag = useCallback((id: string, point: Point) => {
-    Keyboard.dismiss();
-    dragItemRef.current = id;
-    dragPointRef.current = point;
-    dragStateRef.current = idleDrag;
-    scrollAdjustRef.current = 0;
-    checklistScroll.current?.measureInWindow((_x, y, _width, height) => {
-      viewportRef.current = { top: y, height };
-    });
-    stopAutoScroll();
-    autoScrollRef.current = setInterval(() => {
-      const pointer = dragPointRef.current;
-      const viewport = viewportRef.current;
-      if (!dragItemRef.current || !pointer || !viewport) return;
-      const step = checklistAutoScrollStep(pointer.y, viewport.top, viewport.height);
-      if (!step) return;
-      const max = Math.max(0, contentHeightRef.current - viewport.height);
-      const y = Math.min(max, Math.max(0, scrollYRef.current + step));
-      const applied = y - scrollYRef.current;
-      if (!applied) return;
-      scrollYRef.current = y;
-      scrollAdjustRef.current += applied;
-      checklistScroll.current?.scrollTo({ y, animated: false });
-      const offset = dragStateRef.current.offset;
-      dragOffset.setValue({ x: offset.x, y: offset.y + applied });
-    }, 16);
-    setDragItem(id);
-  }, [dragOffset, stopAutoScroll]);
-  const endDrag = useCallback((state: ChecklistDragState) => {
-    stopAutoScroll();
-    dragItemRef.current = null;
-    dragPointRef.current = null;
-    dragStateRef.current = idleDrag;
-    scrollAdjustRef.current = 0;
-    setDragItem(null);
-    return state;
-  }, [stopAutoScroll]);
   useEffect(() => stopAutoScroll, [stopAutoScroll]);
   const [moreMounted, setMoreMounted] = useState(false);
   const [moreOverlayOpacity] = useState(() => new Animated.Value(0));
@@ -321,6 +291,63 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     if (field.startsWith('item:') && !ids.has(field)) setField('title');
     edit({ items, formats }, key, group);
   };
+  // Drop targets are captured at drag start: their measured centers never move
+  // under the finger while the row is being dragged or the view auto-scrolls.
+  const applyChecklistDrop = (state: ChecklistDragState) => {
+    const geometry = geometryRef.current;
+    if (!geometry || state.axis !== 'vertical') return;
+    const fingerCenter = geometry.startCenter + state.offset.y;
+    const target = checklistDropTarget(geometry.targets, fingerCenter, geometry.id);
+    if (target === geometry.id) return;
+    setItems((previous) => moveChecklistGroup(previous, geometry.id, target), `move:${geometry.id}`);
+  };
+  const beginDrag = (id: string, point: Point, section: ChecklistItem[]) => {
+    Keyboard.dismiss();
+    const targets = section.flatMap((entry) => {
+      const layout = itemLayouts.current.get(entry.id);
+      if (!layout) return [];
+      return [{ id: entry.id, center: layout.y + layout.height / 2 }];
+    });
+    const startCenter = targets.find((entry) => entry.id === id)?.center ?? 0;
+    geometryRef.current = { id, startCenter, targets };
+    dragItemRef.current = id;
+    dragPointRef.current = point;
+    dragStateRef.current = idleDrag;
+    scrollAdjustRef.current = 0;
+    (checklistScroll.current as unknown as View | null)?.measureInWindow((_x: number, y: number, _width: number, height: number) => {
+      viewportRef.current = { top: y, height };
+    });
+    stopAutoScroll();
+    autoScrollRef.current = setInterval(() => {
+      const pointer = dragPointRef.current;
+      const viewport = viewportRef.current;
+      if (!dragItemRef.current || !pointer || !viewport || dragStateRef.current.axis !== 'vertical') return;
+      const step = checklistAutoScrollStep(pointer.y, viewport.top, viewport.height);
+      if (!step) return;
+      const max = Math.max(0, contentHeightRef.current - viewport.height);
+      const y = Math.min(max, Math.max(0, scrollYRef.current + step));
+      const applied = y - scrollYRef.current;
+      if (!applied) return;
+      scrollYRef.current = y;
+      scrollAdjustRef.current += applied;
+      checklistScroll.current?.scrollTo({ y, animated: false });
+      const current = dragStateRef.current;
+      const next = { ...current, offset: { ...current.offset, y: current.offset.y + applied } };
+      dragStateRef.current = next;
+      dragOffset.setValue(next.offset);
+    }, 16);
+    setDragItem(id);
+  };
+  const endDrag = (state: ChecklistDragState) => {
+    applyChecklistDrop(state);
+    stopAutoScroll();
+    geometryRef.current = null;
+    dragItemRef.current = null;
+    dragPointRef.current = null;
+    dragStateRef.current = idleDrag;
+    scrollAdjustRef.current = 0;
+    setDragItem(null);
+  };
   const setBackground = (value: string, key = 'background') => edit({ background: value }, key);
 
   const finish = useCallback(async (exit: () => void, remove = false) => {
@@ -390,17 +417,8 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     const index = groups.get(item.id) ?? -1;
     const dragging = index >= dragStart && index < dragEnd;
     const actionsVisible = showChecklistItemActions(field, hoverItem, item.id, Platform.OS === 'web');
-    const dragContext = () => {
-      const start = itemLayouts.current.get(item.id);
-      const center = start ? start.y + start.height / 2 : 0;
-      const limits: ChecklistDragLimits = {
-        indent: theme.spacing[8],
-        canIndent: !item.indented,
-        canOutdent: !!item.indented,
-      };
-      return { start, center, limits };
-    };
     return <View key={item.id}
+      onLayout={({ nativeEvent: { layout } }) => itemLayouts.current.set(item.id, layout)}
       {...(Platform.OS === 'web' ? {
         onPointerEnter: () => {
         if (hoverTimer.current) clearTimeout(hoverTimer.current);
@@ -415,32 +433,23 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
       },
     } : {})}>
     <Animated.View
-    onLayout={({ nativeEvent: { layout } }) => itemLayouts.current.set(item.id, layout)}
     style={[styles.itemRow,
       dragging && { zIndex: 2, backgroundColor: surface, transform: dragOffset.getTranslateTransform() }]}>
     <View style={styles.itemControl}>
-      <ChecklistDragHandle disabled={disabled} color={hint} indented={!!item.indented} getLimits={() => dragContext().limits}
-        getScrollAdjustment={() => scrollAdjustRef.current} offset={dragOffset}
-        onStart={(point) => beginDrag(item.id, point)}
-        onMove={(next, point) => { dragStateRef.current = next; dragPointRef.current = point; }}
+      <ChecklistDragHandle disabled={disabled} color={hint} indented={!!item.indented}
+        getLimits={() => ({ indent: theme.spacing[8], canIndent: !item.indented, canOutdent: !!item.indented })}
+        getVisualAdjustment={() => scrollAdjustRef.current} offset={dragOffset}
+        onStart={(point) => beginDrag(item.id, point, section)}
+        onMove={(next, point) => {
+          dragStateRef.current = next;
+          dragPointRef.current = point;
+        }}
         onEnd={(state) => {
           endDrag(state);
           if (state.axis === 'horizontal') {
             if (state.offset.x > 0) setItems((previous) => changeIndent(previous, item.id, true), `indent:${item.id}`);
             if (state.offset.x < 0) setItems((previous) => changeIndent(previous, item.id, false), `outdent:${item.id}`);
-            return;
           }
-          const { start, center } = dragContext();
-          if (state.axis !== 'vertical' || !start || index < 0 || Math.abs(state.offset.y) < 1) return;
-          const currentItems = latest.current.items;
-          const targets = section.flatMap((entry) => {
-            const layout = itemLayouts.current.get(entry.id);
-            if (!layout) return [];
-            if (entry.id !== item.id && moveChecklistGroup(currentItems, item.id, entry.id) === currentItems) return [];
-            return [{ id: entry.id, center: layout.y + layout.height / 2 }];
-          });
-          const target = checklistDropTarget(targets, center + state.offset.y, item.id);
-          if (target !== item.id) setItems((previous) => moveChecklistGroup(previous, item.id, target), `move:${item.id}`);
         }} />
     </View>
     <View style={styles.itemControl}>

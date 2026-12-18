@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { KeyboardAwareScrollView } from '../components/keyboard-aware-scroll-view';
 import { Button, List, SegmentedButtons, Text } from 'react-native-paper';
@@ -6,6 +6,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { usePreferences } from '../theme/preferences';
 import { useAppTheme } from '../theme';
 import { colorSchemeIds, colorSchemes } from '../theme/tokens/colors';
+import { CutoffSlider } from '../components/cutoff-slider';
 import type { Preferences } from '../database/preferences';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CloudSettings } from '../components/cloud-settings';
@@ -22,7 +23,9 @@ export default function SettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [cutoffDraft, setCutoffDraft] = useState(preferences.cutoff);
   const lock = useRef(false);
+  useEffect(() => { setCutoffDraft(preferences.cutoff); }, [preferences.cutoff]);
   const save = async (value: Preferences) => {
     if (lock.current) return;
     lock.current = true;
@@ -71,8 +74,9 @@ export default function SettingsScreen() {
         onPress={() => void save({ ...preferences, scheme: id })} />;
     })}
     <Text variant="titleMedium">Note preview cutoff</Text>
-    <SegmentedButtons value={String(preferences.cutoff)} onValueChange={(value) => void save({ ...preferences, cutoff: Number(value) })}
-      buttons={[3, 5, 8].map((value) => ({ value: String(value), label: `${value} lines`, disabled: saving }))} />
+    <CutoffSlider value={cutoffDraft} disabled={saving}
+      onChange={setCutoffDraft}
+      onCommit={(cutoff) => { setCutoffDraft(cutoff); if (cutoff !== preferences.cutoff) void save({ ...preferences, cutoff }); }} />
     <Text variant="titleMedium">{t('defaultWorkspace')}</Text>
     <SegmentedButtons value={preferences.defaultWorkspace} onValueChange={(value) => void save({ ...preferences, defaultWorkspace: value as 'personal' | 'work' })}
       buttons={[{ value: 'personal', label: t('personal'), disabled: saving }, { value: 'work', label: t('work'), disabled: saving }]} />

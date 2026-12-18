@@ -27,6 +27,7 @@ import { getNoteDisplayMode, nextNoteDisplayMode } from '../services/note-displa
 import { onNotesChanged } from '../services/note-events';
 import { useCloud } from '../cloud/provider';
 import { AddNoteActions } from '../components/add-note-actions';
+import { QuickNoteComposer } from '../components/quick-note-composer';
 import { AccountMenu } from '../components/account-menu';
 import { useLanguage } from '../theme/language';
 import { hostedWeb } from '../cloud/seed-login';
@@ -273,10 +274,11 @@ export default function NotesScreen() {
       </Appbar.Header>
       {notebookId ? <NotebookView notebookId={notebookId} search={search} displayMode={displayMode} onClose={() => setSection('notes')} onChanged={refreshMeta} />
       : projectId ? <ProjectView projectId={projectId} search={search} displayMode={displayMode} onClose={() => setSection('notes')} onChanged={refreshMeta} /> : <>
-      <View style={{ paddingHorizontal: theme.spacing[4], paddingBottom: theme.spacing[3], gap: theme.spacing[3] }}>
+      <View style={{ paddingHorizontal: theme.spacing[4], paddingTop: theme.spacing[3], paddingBottom: theme.spacing[3], gap: theme.spacing[3] }}>
           {hostedWeb() && cloud.signedIn && <Text variant="labelSmall" accessibilityLiveRegion="polite">
             {t(cloud.error ? 'syncError' : cloud.busy || !cloud.lastSyncedAt ? 'syncing' : 'synced')}{cloud.error ? ` · ${cloud.error}` : ''}
           </Text>}
+          {section === 'notes' && <QuickNoteComposer workspace={workspace} labelId={labelId} onCreated={() => { void refresh(); }} onError={setError} />}
           {cloud.client.canShare && section === 'notes' && <Button icon="account-multiple-outline"
             style={{ alignSelf: 'flex-start' }} onPress={() => router.push('./shared')}>{t('shared')}</Button>}
           {section === 'notes' && !wide && <View style={{ alignSelf: 'stretch', paddingVertical: theme.spacing[1] }}>
@@ -365,7 +367,7 @@ export default function NotesScreen() {
         />
       )}
       </View>
-       {section !== 'trash' && <View style={{ position: 'absolute', right: theme.spacing[4] + insets.right, bottom: theme.spacing[4] + insets.bottom }}>
+       {Platform.OS !== 'web' && section !== 'trash' && <View style={{ position: 'absolute', right: theme.spacing[4] + insets.right, bottom: theme.spacing[4] + insets.bottom }}>
          <AddNoteActions expanded={adding} onToggle={() => setAdding(!adding)} onAdd={(kind) => {
            setAdding(false);
            router.push({ pathname: '/note', params: { kind, workspace, ...(labelId ? { labelId } : {}) } });
