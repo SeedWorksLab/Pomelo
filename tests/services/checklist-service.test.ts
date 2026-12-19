@@ -1,4 +1,4 @@
-import { deleteCompleted, uncheckAll, updateItem } from '../../src/services/checklist-service';
+import { backspaceEmptyChecklistItem, deleteCompleted, uncheckAll, updateItem } from '../../src/services/checklist-service';
 
 const items = [
   { id: 'a', text: 'First', done: false },
@@ -22,4 +22,21 @@ it('deletes completed items only, preserving the remaining order', () => {
   expect(deleteCompleted(items)).toEqual([items[0], items[2]]);
   expect(deleteCompleted([])).toEqual([]);
   expect(deleteCompleted(items.map((item) => ({ ...item, done: true })))).toEqual([]);
+});
+
+it('backspaces an empty item and targets the row above or the title', () => {
+  const withEmpty = [items[0], { id: 'empty', text: '', done: false }, items[2]];
+  expect(backspaceEmptyChecklistItem(withEmpty, 'empty')).toEqual({
+    items: [items[0], items[2]], previousId: 'a',
+  });
+  expect(backspaceEmptyChecklistItem([{ id: 'first', text: '', done: false }, items[2]], 'first')).toEqual({
+    items: [items[2]], previousId: null,
+  });
+  expect(withEmpty).toHaveLength(3);
+});
+
+it('leaves items with text, whitespace-only items and unknown ids untouched', () => {
+  expect(backspaceEmptyChecklistItem(items, 'a')).toBeNull();
+  expect(backspaceEmptyChecklistItem(items, 'missing')).toBeNull();
+  expect(backspaceEmptyChecklistItem([{ id: 'space', text: ' ', done: false }], 'space')).toBeNull();
 });

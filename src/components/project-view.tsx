@@ -76,7 +76,7 @@ async function readProject(id: string): Promise<ProjectData | null> {
 export function ProjectView({ projectId, search, displayMode, onClose, onChanged }: Props) {
   const theme = useAppTheme();
   const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
+
   const [data, setData] = useState<ProjectData | null>(null);
   const [missing, setMissing] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -331,12 +331,10 @@ export function ProjectView({ projectId, search, displayMode, onClose, onChanged
         />}
     </View>
 
-    {Platform.OS !== 'web' && phase && <View style={{ position: 'absolute', right: theme.spacing[4] + insets.right, bottom: theme.spacing[4] + insets.bottom }}>
-      <AddNoteActions expanded={adding} onToggle={() => setAdding(!adding)} onAdd={(kind) => {
-        setAdding(false);
-        router.push({ pathname: '/note', params: { kind, workspace: 'work', projectPhaseId: phase.id } });
-      }} />
-    </View>}
+    {Platform.OS !== 'web' && phase && <AddNoteActions expanded={adding} onToggle={() => setAdding(!adding)} onAdd={(kind) => {
+      setAdding(false);
+      router.push({ pathname: '/note', params: { kind, workspace: 'work', projectPhaseId: phase.id } });
+    }} />}
 
     <Portal>
       <Dialog visible={rename !== null} onDismiss={() => setRename(null)}>

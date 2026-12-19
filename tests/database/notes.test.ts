@@ -118,6 +118,19 @@ it('upgrades populated notebooks to a durable sync journal without altering note
   } finally { legacy.close(); }
 });
 
+it('keeps one sync journal version when an existing note is upserted', () => {
+  const uuid = '22222222-2222-4222-8222-222222222222';
+  sqlite.prepare(`INSERT INTO notes(uuid, title, body, created_at, updated_at, kind)
+    VALUES (?, 'Local', '', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'text')`).run(uuid);
+  expect(sqlite.prepare('SELECT version, synced_version FROM note_sync WHERE uuid = ?').get(uuid))
+    .toEqual({ version: 1, synced_version: 0 });
+  expect(() => sqlite.prepare(`INSERT INTO notes(uuid, title, body, created_at, updated_at, kind)
+    VALUES (?, 'Remote', '', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z', 'text')
+    ON CONFLICT(uuid) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at`).run(uuid)).not.toThrow();
+  expect(sqlite.prepare('SELECT title FROM notes WHERE uuid = ?').get(uuid)).toEqual({ title: 'Remote' });
+  expect(sqlite.prepare('SELECT version FROM note_sync WHERE uuid = ?').get(uuid)).toEqual({ version: 2 });
+});
+
 it('saves checklist item order, completion and appearance, and searches item text', async () => {
   const items = [{ id: 'one', text: 'Citrus', done: false }, { id: 'two', text: 'Tea', done: true }];
   const uuid = await createNote({ title: 'Shopping', body: '', kind: 'checklist', items, background: 'mint' }, db);
@@ -126,6 +139,22 @@ it('saves checklist item order, completion and appearance, and searches item tex
   await updateNote(uuid, { title: 'Shopping', body: '', kind: 'checklist', items: items.slice(0, 1), background: 'peach' }, db);
   expect(await getNotes(false, 'Tea', 0, db)).toEqual([]);
   expect((await getNote(uuid, db))?.items).toEqual(items.slice(0, 1));
+});
+
+it('persists canvas strokes and text boxes and previews their text', async () => {
+  const canvas = {
+    version: 1 as const,
+    strokes: [{ id: 's1', tool: 'pen' as const, color: '#2F332B', width: 4, points: [{ x: 12.3, y: -8, p: 0.5 }] }],
+    texts: [{ id: 't1', x: 20, y: 30, width: 200, text: 'Sketch caption', color: '#2F332B', fontSize: 22 }],
+  };
+  const id = await createNote({ title: 'Sketch', body: '', kind: 'canvas', canvas }, db);
+  expect(await getNote(id, db)).toMatchObject({ kind: 'canvas', body: 'Sketch caption', canvas });
+  expect((await getNotes(false, 'Sketch caption', 0, db))[0].preview).toBe('Sketch caption');
+
+  const drawingOnly = { version: 1 as const, strokes: canvas.strokes, texts: [] };
+  await updateNote(id, { title: 'Sketch', body: '', kind: 'canvas', canvas: drawingOnly }, db);
+  expect((await getNote(id, db))?.canvas).toEqual(drawingOnly);
+  expect((await getNotes(false, 'Sketch', 0, db))[0].preview).toBe('Drawing');
 });
 
 it('persists repeated moves without position collisions or changing note text', async () => {

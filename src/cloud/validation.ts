@@ -1,6 +1,7 @@
 import type { SyncNote, RemoteNote } from './sync-model';
 import { noteBody } from '../services/note-service';
 import { parseSharedStyle } from './shared-style';
+import { parseCanvasDoc, serializeCanvas } from '../services/canvas-doc';
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const timestamp = (value: unknown): value is string =>
@@ -18,7 +19,7 @@ export function parseSyncNote(value: unknown): SyncNote {
     || typeof value.pinned !== 'boolean' || typeof value.archived !== 'boolean'
     || !timestamp(value.createdAt) || !timestamp(value.updatedAt)
     || (value.deletedAt !== null && !timestamp(value.deletedAt))
-    || !['text', 'checklist'].includes(String(value.kind))
+    || !['text', 'checklist', 'canvas'].includes(String(value.kind))
     || !['default', 'peach', 'mint', 'lavender', 'lemon', 'pomelo', 'citrus', 'background1', 'background2', 'background3'].includes(String(value.background))
     || typeof value.position !== 'number' || !Number.isFinite(value.position) || Math.abs(value.position) > 1e300
     || !Array.isArray(value.items) || value.items.length > 500) throw new Error('Invalid cloud note.');
@@ -41,6 +42,8 @@ export function parseSyncNote(value: unknown): SyncNote {
   const notebookSectionId = value.notebookSectionId === undefined ? undefined : value.notebookSectionId;
   if (notebookSectionId !== undefined && notebookSectionId !== null
     && (typeof notebookSectionId !== 'string' || !UUID.test(notebookSectionId))) throw new Error('Invalid cloud note.');
+  const trashedAt = value.trashedAt === undefined ? null : value.trashedAt;
+  if (trashedAt !== null && !timestamp(trashedAt)) throw new Error('Invalid cloud note.');
   const note: SyncNote = {
     uuid: value.uuid, title: value.title, body: value.body, pinned: value.pinned, archived: value.archived,
     createdAt: value.createdAt, updatedAt: value.updatedAt, deletedAt: value.deletedAt,
@@ -49,10 +52,21 @@ export function parseSyncNote(value: unknown): SyncNote {
     ...(projectPhaseId !== undefined ? { projectPhaseId } : {}),
     ...(projectDefault !== undefined ? { projectDefault } : {}),
     ...(notebookSectionId !== undefined ? { notebookSectionId } : {}),
+    // A tombstone never belongs in the trash; keep that state off the wire.
+    trashedAt: value.deletedAt !== null ? null : trashedAt,
   };
+  if (note.kind === 'canvas') {
+    const canvas = parseCanvasDoc((value as Record<string, unknown>).canvas ?? '');
+    note.canvas = canvas;
+    // Re-serialize to enforce canonical bounded shape.
+    serializeCanvas(canvas);
+  }
   if (value.sharedStyle !== undefined) note.sharedStyle = parseSharedStyle(value.sharedStyle);
   if (note.kind === 'checklist' && (note.body !== noteBody(note) || note.body.length > 100_000)) {
     throw new Error('Invalid cloud checklist body.');
+  }
+  if (note.kind === 'canvas' && note.body !== noteBody(note)) {
+    throw new Error('Invalid cloud canvas body.');
   }
   return note;
 }

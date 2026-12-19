@@ -22,6 +22,8 @@ interface StoredNoteRow {
   project_phase_id: string | null;
   project_default: number;
   notebook_section_id: string | null;
+  trashed_at?: string | null;
+  canvas_json?: string;
 }
 interface SyncRow extends StoredNoteRow {
   version: number; synced_version: number; remote_revision: number; base_json: string | null;
@@ -32,12 +34,15 @@ const portableBackground = (value: string) =>
   ['default', 'peach', 'mint', 'lavender', 'lemon', 'pomelo', 'citrus', 'background1', 'background2', 'background3'].includes(value) ? value : 'default';
 function snapshot(row: StoredNoteRow): SyncNote {
   const items = JSON.parse(row.items_json) as SyncNote['items'];
+  const canvas = row.kind === 'canvas' ? (row.canvas_json || '') : undefined;
   return parseSyncNote({
     uuid: row.uuid, title: row.title, body: row.body, pinned: row.pinned === 1, archived: row.archived === 1,
     createdAt: row.created_at, updatedAt: row.updated_at, deletedAt: row.deleted_at,
+    trashedAt: row.deleted_at ? null : row.trashed_at ?? null,
     kind: row.kind, items, background: portableBackground(row.background), position: row.position,
     workspace: row.workspace ?? 'personal', projectPhaseId: row.project_phase_id ?? null, projectDefault: row.project_default === 1,
     ...(row.notebook_section_id ? { notebookSectionId: row.notebook_section_id } : {}),
+    ...(canvas !== undefined ? { canvas } : {}),
     ...(row.shared_style_sync === 1 && !row.deleted_at ? { sharedStyle: buildSharedStyle({
       items, background: row.background, formats: JSON.parse(row.format_json),
     }) } : {}),
@@ -160,7 +165,34 @@ async function readEntity(db: SQLiteDatabase, kind: SyncEntity['kind'], uuid: st
 }
 
 async function ensureEntitySyncRow(db: SQLiteDatabase, kind: SyncEntity['kind'], uuid: string): Promise<void> {
-  await db.runAsync('INSERT OR IGNORE INTO project_sync(kind, uuid) VALUES (?, ?)', kind, uuid);
+  await db.runAsync(`INSERT INTO project_sync(kind, uuid)
+    SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM project_sync WHERE kind = ? AND uuid = ?)`, kind, uuid, kind, uuid);
+}
+
+/**
+ * Remote entity pages are ordered by revision, so a child can arrive before
+ * its parent (or after the parent was removed from this account). Insert a
+ * hidden, locally clean placeholder so the required foreign key resolves. When
+ * the real parent arrives, the normal remote write replaces this placeholder.
+ */
+async function ensureProjectParent(
+  db: SQLiteDatabase, id: string, child: { createdAt: string; updatedAt: string; deletedAt: string | null },
+): Promise<void> {
+  if (!id || await db.getFirstAsync('SELECT 1 FROM projects WHERE id = ?', id)) return;
+  await db.runAsync(`INSERT INTO projects(id,name,status,parent_id,position,archived,trashed_at,deleted_at,created_at,updated_at)
+    VALUES (?, '', 'active', NULL, 0, 0, NULL, ?, ?, ?)`,
+  id, child.deletedAt ?? child.updatedAt, child.createdAt, child.updatedAt);
+  await db.runAsync('UPDATE project_sync SET synced_version = version WHERE kind = ? AND uuid = ?', 'project', id);
+}
+
+async function ensureNotebookParent(
+  db: SQLiteDatabase, id: string, child: { createdAt: string; updatedAt: string; deletedAt: string | null },
+): Promise<void> {
+  if (!id || await db.getFirstAsync('SELECT 1 FROM notebooks WHERE id = ?', id)) return;
+  await db.runAsync(`INSERT INTO notebooks(id,name,parent_id,position,archived,trashed_at,deleted_at,created_at,updated_at)
+    VALUES (?, '', NULL, 0, 0, NULL, ?, ?, ?)`,
+  id, child.deletedAt ?? child.updatedAt, child.createdAt, child.updatedAt);
+  await db.runAsync('UPDATE notebook_sync SET synced_version = version WHERE kind = ? AND uuid = ?', 'notebook', id);
 }
 
 async function writeEntity(db: SQLiteDatabase, entity: SyncEntity): Promise<void> {
@@ -187,9 +219,15 @@ export async function getPendingProjectEntities(): Promise<PendingEntity[]> {
   return serializeWrite(async () => {
     const db = await getDatabase();
     // Ensure rows exist for any pre-migration local data.
-    await db.runAsync(`INSERT OR IGNORE INTO project_sync(kind, uuid) SELECT 'project', id FROM projects`);
-    await db.runAsync(`INSERT OR IGNORE INTO project_sync(kind, uuid) SELECT 'phase', id FROM project_phases`);
-    await db.runAsync(`INSERT OR IGNORE INTO project_sync(kind, uuid) SELECT 'requirement', id FROM project_requirements`);
+    await db.runAsync(`INSERT INTO project_sync(kind, uuid)
+      SELECT 'project', id FROM projects WHERE NOT EXISTS (
+        SELECT 1 FROM project_sync WHERE kind = 'project' AND uuid = projects.id)`);
+    await db.runAsync(`INSERT INTO project_sync(kind, uuid)
+      SELECT 'phase', id FROM project_phases WHERE NOT EXISTS (
+        SELECT 1 FROM project_sync WHERE kind = 'phase' AND uuid = project_phases.id)`);
+    await db.runAsync(`INSERT INTO project_sync(kind, uuid)
+      SELECT 'requirement', id FROM project_requirements WHERE NOT EXISTS (
+        SELECT 1 FROM project_sync WHERE kind = 'requirement' AND uuid = project_requirements.id)`);
     const rows = await db.getAllAsync<ProjectSyncRow>(`SELECT kind, uuid, version, synced_version, remote_revision, base_json FROM project_sync WHERE version > synced_version ORDER BY kind, uuid LIMIT 32`);
     const pending: PendingEntity[] = [];
     let bytes = 0;
@@ -219,6 +257,11 @@ async function applyRemoteEntity(db: SQLiteDatabase, remote: RemoteEntity, sent?
   const base = sent?.entity ?? (cur?.sync.base_json ? parseSyncEntity(JSON.parse(cur.sync.base_json)) : null);
   const dirty = !!cur && cur.sync.version > cur.sync.synced_version;
   const result = local && dirty ? mergeEntities(base, local, remote.entity) : { entity: remote.entity, conflict: null };
+  if (result.entity.kind === 'project' && result.entity.parentId) {
+    await ensureProjectParent(db, result.entity.parentId, result.entity);
+  } else if (result.entity.kind !== 'project' && result.entity.projectId) {
+    await ensureProjectParent(db, result.entity.projectId, result.entity);
+  }
   let changed = false;
   if (!local || JSON.stringify(local) !== JSON.stringify(result.entity)) { await writeEntity(db, result.entity); changed = true; }
   // conflict copies: keep local live edit as a duplicated entity only for simple cases; for projects avoid creating orphan IDs automatically except requirement/phase? safest: do not duplicate structural entities, prefer merged entity.
@@ -244,16 +287,18 @@ export async function applyRemoteProjectPage(owner: string, records: RemoteEntit
     let changed = false;
     await db.withTransactionAsync(async () => {
       if (!stillAllowed() || (await readState(db)).owner !== owner) throw new Error('Cloud access stopped.');
-      const ordered = projectOrder(records);
-      const pending = [...ordered];
+      const pending = projectOrder(records);
       for (let pass = 0; pass < 4 && pending.length; pass++) {
-        for (let i = pending.length - 1; i >= 0; i--) {
+        // Forward order applies roots, then children, then phases and requirements,
+        // so each row's parent exists before its foreign key is checked.
+        for (let i = 0; i < pending.length;) {
           const record = pending[i];
           try {
             changed = await applyRemoteEntity(db, record, sent.find((e) => e.kind === record.entity.kind && e.uuid === record.entity.uuid)) || changed;
             pending.splice(i, 1);
           } catch (e) {
             if (pass === 3) throw e;
+            i++;
           }
         }
       }
@@ -270,21 +315,57 @@ async function writeNote(db: SQLiteDatabase, note: SyncNote, background = note.b
   const shared = note.sharedStyle && new Set(note.sharedStyle.indentation);
   const items = note.items.map((item) => shared ? { ...item, indented: shared.has(item.id) } : indentation.has(item.id)
     ? { ...item, indented: indentation.get(item.id) } : item);
-  await db.runAsync(
-    `INSERT INTO notes(uuid, title, body, pinned, archived, created_at, updated_at, deleted_at, kind, items_json, background, position, format_json, shared_style_sync, workspace, project_phase_id, project_default, notebook_section_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(uuid) DO UPDATE SET title=excluded.title, body=excluded.body, pinned=excluded.pinned,
-      archived=excluded.archived, updated_at=excluded.updated_at, deleted_at=excluded.deleted_at,
-      kind=excluded.kind, items_json=excluded.items_json, background=excluded.background, position=excluded.position,
-      format_json=CASE WHEN excluded.shared_style_sync=1 THEN excluded.format_json ELSE notes.format_json END,
-      shared_style_sync=MAX(notes.shared_style_sync, excluded.shared_style_sync),
-      workspace=excluded.workspace, project_phase_id=excluded.project_phase_id, project_default=excluded.project_default,
-      notebook_section_id=excluded.notebook_section_id`,
-    note.uuid, note.title, note.body, Number(note.pinned), Number(note.archived), note.createdAt,
-     note.updatedAt, note.deletedAt, note.kind, JSON.stringify(items), background, note.position,
-     JSON.stringify(note.sharedStyle?.formats ?? {}), Number(!!note.sharedStyle),
-     note.workspace ?? 'personal', note.projectPhaseId ?? null, Number(note.projectDefault ?? false), note.notebookSectionId ?? null,
-  );
+  const canvasJson = note.kind === 'canvas' ? JSON.stringify(note.canvas ?? { version: 1, strokes: [], texts: [] }) : '';
+  const trashedAt = note.deletedAt ? null : note.trashedAt ?? null;
+  const sharedStyleSync = Number(!!note.sharedStyle);
+  const formatJson = JSON.stringify(note.sharedStyle?.formats ?? {});
+  const existing = await db.getFirstAsync<{ uuid: string }>('SELECT uuid FROM notes WHERE uuid = ?', note.uuid);
+  if (existing) {
+    // An INSERT ... ON CONFLICT DO UPDATE applies its conflict algorithm to statements
+    // inside triggers; an explicit UPDATE keeps the sync journal trigger deterministic.
+    await db.runAsync(
+      `UPDATE notes SET title = ?, body = ?, pinned = ?, archived = ?, updated_at = ?, deleted_at = ?,
+        trashed_at = ?, kind = ?, items_json = ?, background = ?, position = ?,
+        format_json = CASE WHEN ? = 1 THEN ? ELSE format_json END,
+        shared_style_sync = MAX(shared_style_sync, ?),
+        workspace = ?, project_phase_id = ?, project_default = ?, notebook_section_id = ?, canvas_json = ?
+        WHERE uuid = ?`,
+      note.title, note.body, Number(note.pinned), Number(note.archived), note.updatedAt, note.deletedAt,
+      trashedAt, note.kind, JSON.stringify(items), background, note.position,
+      sharedStyleSync, formatJson, sharedStyleSync,
+      note.workspace ?? 'personal', note.projectPhaseId ?? null, Number(note.projectDefault ?? false),
+      note.notebookSectionId ?? null, canvasJson, note.uuid,
+    );
+  } else {
+    await db.runAsync(
+      `INSERT INTO notes(uuid, title, body, pinned, archived, created_at, updated_at, deleted_at, trashed_at, kind, items_json, background, position, format_json, shared_style_sync, workspace, project_phase_id, project_default, notebook_section_id, canvas_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      note.uuid, note.title, note.body, Number(note.pinned), Number(note.archived), note.createdAt,
+      note.updatedAt, note.deletedAt, trashedAt, note.kind, JSON.stringify(items), background, note.position,
+      formatJson, sharedStyleSync,
+      note.workspace ?? 'personal', note.projectPhaseId ?? null, Number(note.projectDefault ?? false),
+      note.notebookSectionId ?? null, canvasJson,
+    );
+  }
+  await db.runAsync(`INSERT INTO note_sync(uuid)
+    SELECT ? WHERE NOT EXISTS (SELECT 1 FROM note_sync WHERE uuid = ?)`, note.uuid, note.uuid);
+}
+
+/**
+ * A note can arrive before the project phase or notebook section it belongs
+ * to (older servers omit those sync RPCs). Keep the note text and drop only
+ * references this device cannot resolve yet, so SQLite's foreign keys do not
+ * reject the whole sync page.
+ */
+async function portableNoteRefs(db: SQLiteDatabase, note: SyncNote): Promise<SyncNote> {
+  const projectPhaseId = note.projectPhaseId
+    && await db.getFirstAsync('SELECT 1 FROM project_phases WHERE id = ?', note.projectPhaseId)
+    ? note.projectPhaseId : null;
+  const notebookSectionId = note.notebookSectionId
+    && await db.getFirstAsync('SELECT 1 FROM notebook_sections WHERE id = ?', note.notebookSectionId)
+    ? note.notebookSectionId : null;
+  if (projectPhaseId === (note.projectPhaseId ?? null) && notebookSectionId === (note.notebookSectionId ?? null)) return note;
+  return { ...note, projectPhaseId, notebookSectionId };
 }
 
 async function applyRemote(db: SQLiteDatabase, remote: RemoteNote, sent?: PendingNote): Promise<boolean> {
@@ -292,8 +373,9 @@ async function applyRemote(db: SQLiteDatabase, remote: RemoteNote, sent?: Pendin
   if (row && (remote.revision < row.remote_revision || (remote.revision === row.remote_revision && !sent))) return false;
   const local = row ? snapshot(row) : null;
   const base = sent?.note ?? (row?.base_json ? parseSyncNote(JSON.parse(row.base_json)) : null);
+  const incoming = await portableNoteRefs(db, remote.note);
   const dirty = row && row.version > row.synced_version;
-  const result = local && dirty ? mergeNotes(base, local, remote.note) : { note: remote.note, conflict: null };
+  const result = local && dirty ? mergeNotes(base, local, incoming) : { note: incoming, conflict: null };
   if (result.conflict) {
     const uuid = await db.getFirstAsync<{ uuid: string }>(
       `SELECT lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' ||
@@ -305,7 +387,7 @@ async function applyRemote(db: SQLiteDatabase, remote: RemoteNote, sent?: Pendin
     const copy = result.conflict;
     await writeNote(db, {
       ...copy, uuid: uuid.uuid, title: `${copy.title.slice(0, 174)} (conflict copy)`,
-      deletedAt: null, archived: false,
+      deletedAt: null, trashedAt: null, archived: false,
      }, row?.background ?? copy.background, row?.items_json);
   }
   // Never propagate local filesystem/blob paths, and never erase the local image
@@ -314,12 +396,14 @@ async function applyRemote(db: SQLiteDatabase, remote: RemoteNote, sent?: Pendin
     ? row.background : result.note.sharedStyle?.color ?? (row && !result.note.sharedStyle
       && portableBackground(row.background) !== row.background && result.note.background === 'default' ? row.background : result.note.background);
   const changed = !local || JSON.stringify(local) !== JSON.stringify(result.note) || !!result.conflict;
-   if (!local || JSON.stringify(local) !== JSON.stringify(result.note)) await writeNote(db, result.note, background, row?.items_json);
-  const clean = JSON.stringify(result.note) === JSON.stringify(remote.note);
+  if (!local || JSON.stringify(local) !== JSON.stringify(result.note)) await writeNote(db, result.note, background, row?.items_json);
+  // The base is the portable form actually stored locally. Dropping an unreachable
+  // foreign key is not a local edit and must not push that loss back to the server.
+  const clean = JSON.stringify(result.note) === JSON.stringify(incoming);
   await db.runAsync(
     `UPDATE note_sync SET remote_revision = ?, base_json = ?,
       synced_version = CASE WHEN ? THEN version ELSE synced_version END WHERE uuid = ?`,
-    remote.revision, JSON.stringify(remote.note), Number(clean), remote.note.uuid,
+    remote.revision, JSON.stringify(incoming), Number(clean), remote.note.uuid,
   );
   return changed;
 }
@@ -357,7 +441,8 @@ async function readNotebookEntity(db: SQLiteDatabase, kind: SyncNotebookEntity['
 }
 
 async function ensureNotebookSyncRow(db: SQLiteDatabase, kind: SyncNotebookEntity['kind'], uuid: string): Promise<void> {
-  await db.runAsync('INSERT OR IGNORE INTO notebook_sync(kind, uuid) VALUES (?, ?)', kind, uuid);
+  await db.runAsync(`INSERT INTO notebook_sync(kind, uuid)
+    SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM notebook_sync WHERE kind = ? AND uuid = ?)`, kind, uuid, kind, uuid);
 }
 
 async function writeNotebookEntity(db: SQLiteDatabase, entity: SyncNotebookEntity): Promise<void> {
@@ -392,8 +477,12 @@ async function writeNotebookEntity(db: SQLiteDatabase, entity: SyncNotebookEntit
 export async function getPendingNotebookEntities(): Promise<PendingNotebookEntity[]> {
   return serializeWrite(async () => {
     const db = await getDatabase();
-    await db.runAsync(`INSERT OR IGNORE INTO notebook_sync(kind, uuid) SELECT 'notebook', id FROM notebooks`);
-    await db.runAsync(`INSERT OR IGNORE INTO notebook_sync(kind, uuid) SELECT 'notebook_section', id FROM notebook_sections`);
+    await db.runAsync(`INSERT INTO notebook_sync(kind, uuid)
+      SELECT 'notebook', id FROM notebooks WHERE NOT EXISTS (
+        SELECT 1 FROM notebook_sync WHERE kind = 'notebook' AND uuid = notebooks.id)`);
+    await db.runAsync(`INSERT INTO notebook_sync(kind, uuid)
+      SELECT 'notebook_section', id FROM notebook_sections WHERE NOT EXISTS (
+        SELECT 1 FROM notebook_sync WHERE kind = 'notebook_section' AND uuid = notebook_sections.id)`);
     const rows = await db.getAllAsync<NotebookSyncRow>('SELECT kind, uuid, version, synced_version, remote_revision, base_json FROM notebook_sync WHERE version > synced_version ORDER BY kind, uuid LIMIT 32');
     const pending: PendingNotebookEntity[] = [];
     let bytes = 0;
@@ -423,6 +512,11 @@ async function applyRemoteNotebookEntity(db: SQLiteDatabase, remote: RemoteNoteb
   const base = sent?.entity ?? (cur?.sync.base_json ? parseSyncNotebookEntity(JSON.parse(cur.sync.base_json)) : null);
   const dirty = !!cur && cur.sync.version > cur.sync.synced_version;
   const result = local && dirty ? mergeNotebookEntities(base, local, remote.entity) : { entity: remote.entity, conflict: null };
+  if (result.entity.kind === 'notebook' && result.entity.parentId) {
+    await ensureNotebookParent(db, result.entity.parentId, result.entity);
+  } else if (result.entity.kind === 'notebook_section') {
+    await ensureNotebookParent(db, result.entity.notebookId, result.entity);
+  }
   let changed = false;
   if (!local || JSON.stringify(local) !== JSON.stringify(result.entity)) {
     await writeNotebookEntity(db, result.entity);

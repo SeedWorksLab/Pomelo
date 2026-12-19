@@ -36,7 +36,7 @@ const session = {
 const note: SyncNote = {
   uuid: '9a788c1e-361b-420c-95ec-23c3ea02bbf5', title: 'Shopping', body: 'Original',
   pinned: false, archived: false, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
-  deletedAt: null, kind: 'text', items: [], background: 'default', position: 1,
+  deletedAt: null, trashedAt: null, kind: 'text', items: [], background: 'default', position: 1,
 };
 const pending = { version: 1, baseRevision: 0, note };
 const notebookEntity: SyncNotebookEntity = {

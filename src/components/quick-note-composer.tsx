@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, TextInput, View } from 'react-native';
 import { Button, Checkbox, IconButton } from 'react-native-paper';
+import { router } from 'expo-router';
 import { saveNoteDraft } from '../database/notes';
 import type { ChecklistItem, NoteInput, Workspace } from '../models/note';
+import { backspaceEmptyChecklistItem } from '../services/checklist-service';
 import { useAppTheme } from '../theme';
 import { useLanguage } from '../theme/language';
 
@@ -26,7 +28,15 @@ export function QuickNoteComposer({ workspace = 'personal', labelId = null, proj
   const [saving, setSaving] = useState(false);
   const wrapRef = useRef<View>(null);
   const bodyRef = useRef<TextInput>(null);
+  const titleRef = useRef<TextInput>(null);
   const itemRefs = useRef(new Map<string, TextInput>());
+  const focusAtEnd = (input: TextInput | null | undefined, column: number) => {
+    if (!input) return;
+    input.focus();
+    if ('setSelectionRange' in input && typeof input.setSelectionRange === 'function') {
+      input.setSelectionRange(column, column);
+    } else input.setSelection?.(column, column);
+  };
 
   const reset = useCallback(() => {
     setOpen(false);
@@ -114,10 +124,18 @@ export function QuickNoteComposer({ workspace = 'personal', labelId = null, proj
             style={{ flex: 1, fontSize: 15, color: theme.colors.onSurface, minHeight: 40, paddingHorizontal: 4, paddingVertical: 8, ...(Platform.OS === 'web' ? { outlineStyle: 'none' } as any : {}) }}
           />
           <IconButton size={20} style={{ margin: 0 }} icon="checkbox-marked-outline" accessibilityLabel={t('checklist')} onPress={() => openAs('checklist')} />
+          <IconButton size={20} style={{ margin: 0 }} icon="gesture" accessibilityLabel={t('canvas')} onPress={() => {
+            const params: Record<string, string> = { kind: 'canvas', workspace };
+            if (labelId) params.labelId = labelId;
+            if (projectPhaseId) params.projectPhaseId = projectPhaseId;
+            if (notebookSectionId) params.notebookSectionId = notebookSectionId;
+            router.push({ pathname: '/note', params });
+          }} />
         </View>
       ) : (
         <View onStartShouldSetResponder={() => true}>
           <TextInput
+            ref={titleRef}
             value={title}
             onChangeText={setTitle}
             placeholder={t('title')}
@@ -153,6 +171,18 @@ export function QuickNoteComposer({ workspace = 'personal', labelId = null, proj
                     placeholderTextColor={theme.colors.onSurfaceVariant}
                     editable={!saving}
                     autoFocus={index === 0}
+                    onKeyPress={(event) => {
+                      if (event.nativeEvent.key !== 'Backspace') return;
+                      const target = backspaceEmptyChecklistItem(items, item.id);
+                      if (!target) return;
+                      event.preventDefault();
+                      setItems(target.items);
+                      const previous = target.previousId;
+                      setTimeout(() => {
+                        if (previous) focusAtEnd(itemRefs.current.get(previous), target.items.find((entry) => entry.id === previous)?.text.length ?? 0);
+                        else focusAtEnd(titleRef.current, title.length);
+                      }, 0);
+                    }}
                     onSubmitEditing={() => {
                       const next: ChecklistItem = { id: `q${Date.now()}-${items.length}`, text: '', done: false, indented: false };
                       setItems((current) => {
@@ -172,25 +202,35 @@ export function QuickNoteComposer({ workspace = 'personal', labelId = null, proj
             </View>
           )}
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <IconButton
-              icon={kind === 'checklist' ? 'text' : 'checkbox-marked-outline'}
-              accessibilityLabel={kind === 'checklist' ? t('text') : t('checklist')}
-              onPress={() => {
-                if (kind === 'text') {
-                  const seeded = body.trim().length > 0
-                    ? body.split(/\n+/).map((line, i) => ({ id: `q${Date.now()}-${i}`, text: line, done: false, indented: false } as ChecklistItem))
-                    : [{ id: `q${Date.now()}`, text: '', done: false, indented: false } as ChecklistItem];
-                  setItems(seeded);
-                  setKind('checklist');
-                  setTimeout(() => itemRefs.current.get(seeded[0]?.id)?.focus(), 0);
-                } else {
-                  const joined = items.map((item) => item.text).filter((line) => line.length > 0).join('\n');
-                  setBody(joined);
-                  setKind('text');
-                  setTimeout(() => bodyRef.current?.focus(), 0);
-                }
-              }}
-            />
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <IconButton
+                icon={kind === 'checklist' ? 'text' : 'checkbox-marked-outline'}
+                accessibilityLabel={kind === 'checklist' ? t('text') : t('checklist')}
+                onPress={() => {
+                  if (kind === 'text') {
+                    const seeded = body.trim().length > 0
+                      ? body.split(/\n+/).map((line, i) => ({ id: `q${Date.now()}-${i}`, text: line, done: false, indented: false } as ChecklistItem))
+                      : [{ id: `q${Date.now()}`, text: '', done: false, indented: false } as ChecklistItem];
+                    setItems(seeded);
+                    setKind('checklist');
+                    setTimeout(() => itemRefs.current.get(seeded[0]?.id)?.focus(), 0);
+                  } else {
+                    const joined = items.map((item) => item.text).filter((line) => line.length > 0).join('\n');
+                    setBody(joined);
+                    setKind('text');
+                    setTimeout(() => bodyRef.current?.focus(), 0);
+                  }
+                }}
+              />
+              <IconButton icon="gesture" accessibilityLabel={t('canvas')} onPress={() => {
+                const params: Record<string, string> = { kind: 'canvas', workspace };
+                if (labelId) params.labelId = labelId;
+                if (projectPhaseId) params.projectPhaseId = projectPhaseId;
+                if (notebookSectionId) params.notebookSectionId = notebookSectionId;
+                reset();
+                router.push({ pathname: '/note', params });
+              }} />
+            </View>
             <Button compact loading={saving} onPress={() => void save()}>{t('save')}</Button>
           </View>
         </View>

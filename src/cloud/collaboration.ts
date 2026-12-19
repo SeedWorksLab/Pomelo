@@ -36,11 +36,13 @@ export function sharedEdit(note: SyncNote, input: NoteInput): SyncNote {
   const issue = validateNote(input, true);
   if (issue) throw new Error(issue);
   const background = input.background ?? 'default';
+  const kind = input.kind ?? note.kind;
   return { uuid: note.uuid, createdAt: note.createdAt, deletedAt: note.deletedAt, archived: note.archived,
     pinned: note.pinned, position: note.position, updatedAt: new Date().toISOString(),
-    title: input.title, body: noteBody(input), kind: input.kind ?? 'text',
+    title: input.title, body: noteBody(input), kind,
     items: (input.items ?? []).map(({ id, text, done }) => ({ id, text, done })),
-    background: ['default', 'peach', 'mint', 'lavender', 'lemon', 'pomelo', 'citrus'].includes(background) ? background : 'default',
+    background: ['default', 'peach', 'mint', 'lavender', 'lemon', 'pomelo', 'citrus', 'background1', 'background2', 'background3'].includes(background) ? background : 'default',
+    ...(kind === 'canvas' ? { canvas: (input.canvas ?? note.canvas ?? { version: 1 as const, strokes: [], texts: [] }) } : {}),
     sharedStyle: buildSharedStyle(input) };
 }
 

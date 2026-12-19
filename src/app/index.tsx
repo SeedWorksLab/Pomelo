@@ -37,7 +37,7 @@ export default function NotesScreen() {
   const theme = useAppTheme();
   const { t } = useLanguage();
   const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
+
   const { width } = useWindowDimensions();
   const overlayDrawer = Platform.OS === 'android' && width < 600;
   // Wide windows keep the workspace switch beside search; compact ones stack it below.
@@ -367,12 +367,10 @@ export default function NotesScreen() {
         />
       )}
       </View>
-       {Platform.OS !== 'web' && section !== 'trash' && <View style={{ position: 'absolute', right: theme.spacing[4] + insets.right, bottom: theme.spacing[4] + insets.bottom }}>
-         <AddNoteActions expanded={adding} onToggle={() => setAdding(!adding)} onAdd={(kind) => {
-           setAdding(false);
-           router.push({ pathname: '/note', params: { kind, workspace, ...(labelId ? { labelId } : {}) } });
-         }} />
-       </View>}
+       {Platform.OS !== 'web' && section !== 'trash' && <AddNoteActions expanded={adding} onToggle={() => setAdding(!adding)} onAdd={(kind) => {
+         setAdding(false);
+         router.push({ pathname: '/note', params: { kind, workspace, ...(labelId ? { labelId } : {}) } });
+       }} />}
        </>}
        </View>
        </View>

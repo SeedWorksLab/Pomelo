@@ -110,3 +110,12 @@ export function removeChecklistItem(items: ChecklistItem[], id: string): Checkli
   return items.flatMap((item, i) => i === index ? [] :
     [i === index + 1 && !items[index].indented && item.indented ? { ...item, indented: false } : item]);
 }
+
+/** Backspace on an already-empty item removes it and reports the row above, or null for the title. */
+export function backspaceEmptyChecklistItem(items: ChecklistItem[], id: string): { items: ChecklistItem[]; previousId: string | null } | null {
+  const index = items.findIndex((item) => item.id === id);
+  if (index < 0 || items[index].text.length > 0) return null;
+  const next = removeChecklistItem(items, id);
+  if (next === items) return null;
+  return { items: next, previousId: items[index - 1]?.id ?? null };
+}

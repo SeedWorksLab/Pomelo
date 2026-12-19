@@ -1,3 +1,10 @@
+/**
+ * Migration 12 was already present on some databases before the canvas
+ * migration (11) was added. Those databases skipped 11 entirely, so the repair
+ * below runs later and must work from the pre-canvas schema.
+ */
+export const CANVAS_REPAIR_MIGRATION_ID = 13;
+
 export const MIGRATIONS = [
   {
     id: 1,
@@ -255,6 +262,225 @@ export const MIGRATIONS = [
         INSERT OR IGNORE INTO notebook_sync(kind, uuid) VALUES ('notebook_section', NEW.id);
         UPDATE notebook_sync SET version = version + 1 WHERE kind = 'notebook_section' AND uuid = NEW.id;
       END;
+    `,
+  },
+  {
+    id: 11,
+    description: 'Canvas note payload for infinite drawing notes',
+    sql: `
+      PRAGMA foreign_keys=OFF;
+      CREATE TABLE notes_canvas (
+        uuid TEXT PRIMARY KEY NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        body TEXT NOT NULL DEFAULT '',
+        pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+        archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        kind TEXT NOT NULL DEFAULT 'text' CHECK(kind IN ('text', 'checklist', 'canvas')),
+        items_json TEXT NOT NULL DEFAULT '[]',
+        background TEXT NOT NULL DEFAULT 'default',
+        position REAL NOT NULL DEFAULT 0,
+        label_id TEXT REFERENCES labels(id) ON DELETE SET NULL,
+        trashed_at TEXT,
+        format_json TEXT NOT NULL DEFAULT '{}',
+        shared_style_sync INTEGER NOT NULL DEFAULT 0 CHECK (shared_style_sync IN (0, 1)),
+        workspace TEXT NOT NULL DEFAULT 'personal' CHECK(workspace IN ('personal', 'work')),
+        project_phase_id TEXT REFERENCES project_phases(id) ON DELETE SET NULL,
+        project_default INTEGER NOT NULL DEFAULT 0 CHECK (project_default IN (0, 1)),
+        notebook_section_id TEXT REFERENCES notebook_sections(id) ON DELETE SET NULL,
+        canvas_json TEXT NOT NULL DEFAULT '',
+        CHECK (length(title) <= 200),
+        CHECK (length(body) <= 100000)
+      );
+      INSERT INTO notes_canvas(uuid, title, body, pinned, archived, created_at, updated_at, deleted_at, kind, items_json, background, position, label_id, trashed_at, format_json, shared_style_sync, workspace, project_phase_id, project_default, notebook_section_id, canvas_json)
+        SELECT uuid, title, body, pinned, archived, created_at, updated_at, deleted_at, kind, items_json, background, position, label_id, trashed_at, format_json, shared_style_sync, workspace, project_phase_id, project_default, notebook_section_id, ''
+        FROM notes;
+      DROP TABLE notes;
+      ALTER TABLE notes_canvas RENAME TO notes;
+      CREATE INDEX notes_feed_idx ON notes (archived, pinned DESC, updated_at DESC, uuid) WHERE deleted_at IS NULL;
+      CREATE INDEX notes_order_idx ON notes(archived, pinned DESC, position, updated_at DESC, uuid) WHERE deleted_at IS NULL;
+      CREATE INDEX notes_label_idx ON notes(label_id) WHERE deleted_at IS NULL AND label_id IS NOT NULL;
+      CREATE INDEX notes_trash_idx ON notes(trashed_at) WHERE deleted_at IS NULL AND trashed_at IS NOT NULL;
+      CREATE INDEX notes_project_phase_idx ON notes(project_phase_id, position, updated_at DESC, uuid) WHERE deleted_at IS NULL AND project_phase_id IS NOT NULL;
+      CREATE INDEX notes_notebook_section_idx ON notes(notebook_section_id, position, updated_at DESC, uuid) WHERE deleted_at IS NULL AND notebook_section_id IS NOT NULL;
+      CREATE TRIGGER notes_sync_insert AFTER INSERT ON notes BEGIN
+        INSERT OR IGNORE INTO note_sync(uuid) VALUES (NEW.uuid);
+      END;
+      CREATE TRIGGER notes_sync_update AFTER UPDATE ON notes BEGIN
+        INSERT OR IGNORE INTO note_sync(uuid) VALUES (NEW.uuid);
+        UPDATE note_sync SET version = version + 1 WHERE uuid = NEW.uuid;
+      END;
+      PRAGMA foreign_keys=ON;
+    `,
+  },
+  {
+    id: 12,
+    description: 'Keep note sync journal writes compatible with remote note upserts',
+    sql: `
+      DROP TRIGGER IF EXISTS notes_sync_insert;
+      DROP TRIGGER IF EXISTS notes_sync_update;
+      CREATE TRIGGER notes_sync_insert AFTER INSERT ON notes BEGIN
+        INSERT OR IGNORE INTO note_sync(uuid) VALUES (NEW.uuid);
+      END;
+      CREATE TRIGGER notes_sync_update AFTER UPDATE ON notes BEGIN
+        UPDATE note_sync SET version = version + 1 WHERE uuid = NEW.uuid;
+      END;
+    `,
+  },
+  {
+    id: CANVAS_REPAIR_MIGRATION_ID,
+    description: 'Repair canvas payload for databases that skipped migration 11',
+    sql: `
+      PRAGMA foreign_keys=OFF;
+      CREATE TABLE notes_canvas_repair (
+        uuid TEXT PRIMARY KEY NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        body TEXT NOT NULL DEFAULT '',
+        pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+        archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        kind TEXT NOT NULL DEFAULT 'text' CHECK(kind IN ('text', 'checklist', 'canvas')),
+        items_json TEXT NOT NULL DEFAULT '[]',
+        background TEXT NOT NULL DEFAULT 'default',
+        position REAL NOT NULL DEFAULT 0,
+        label_id TEXT REFERENCES labels(id) ON DELETE SET NULL,
+        trashed_at TEXT,
+        format_json TEXT NOT NULL DEFAULT '{}',
+        shared_style_sync INTEGER NOT NULL DEFAULT 0 CHECK (shared_style_sync IN (0, 1)),
+        workspace TEXT NOT NULL DEFAULT 'personal' CHECK(workspace IN ('personal', 'work')),
+        project_phase_id TEXT REFERENCES project_phases(id) ON DELETE SET NULL,
+        project_default INTEGER NOT NULL DEFAULT 0 CHECK (project_default IN (0, 1)),
+        notebook_section_id TEXT REFERENCES notebook_sections(id) ON DELETE SET NULL,
+        canvas_json TEXT NOT NULL DEFAULT '',
+        CHECK (length(title) <= 200),
+        CHECK (length(body) <= 100000)
+      );
+      INSERT INTO notes_canvas_repair(uuid, title, body, pinned, archived, created_at, updated_at, deleted_at, kind, items_json, background, position, label_id, trashed_at, format_json, shared_style_sync, workspace, project_phase_id, project_default, notebook_section_id, canvas_json)
+        SELECT uuid, title, body, pinned, archived, created_at, updated_at, deleted_at,
+          CASE WHEN kind IN ('text', 'checklist', 'canvas') THEN kind ELSE 'text' END,
+          items_json, background, position, label_id, trashed_at, format_json, shared_style_sync, workspace,
+          project_phase_id, project_default, notebook_section_id, ''
+        FROM notes;
+      DROP TABLE notes;
+      ALTER TABLE notes_canvas_repair RENAME TO notes;
+      CREATE INDEX notes_feed_idx ON notes (archived, pinned DESC, updated_at DESC, uuid) WHERE deleted_at IS NULL;
+      CREATE INDEX notes_order_idx ON notes(archived, pinned DESC, position, updated_at DESC, uuid) WHERE deleted_at IS NULL;
+      CREATE INDEX notes_label_idx ON notes(label_id) WHERE deleted_at IS NULL AND trashed_at IS NULL;
+      CREATE INDEX notes_trash_idx ON notes(trashed_at) WHERE trashed_at IS NOT NULL AND deleted_at IS NULL;
+      CREATE INDEX notes_workspace_idx ON notes(workspace, archived, pinned DESC, position, updated_at DESC, uuid)
+        WHERE deleted_at IS NULL AND trashed_at IS NULL AND project_phase_id IS NULL;
+      CREATE INDEX notes_project_phase_idx ON notes(project_phase_id, pinned DESC, position, updated_at DESC, uuid)
+        WHERE deleted_at IS NULL AND trashed_at IS NULL;
+      CREATE INDEX notes_notebook_section_idx ON notes(notebook_section_id, pinned DESC, position, updated_at DESC, uuid)
+        WHERE deleted_at IS NULL AND trashed_at IS NULL;
+      CREATE TRIGGER notes_sync_insert AFTER INSERT ON notes BEGIN
+        INSERT OR IGNORE INTO note_sync(uuid) VALUES (NEW.uuid);
+      END;
+      CREATE TRIGGER notes_sync_update AFTER UPDATE ON notes BEGIN
+        UPDATE note_sync SET version = version + 1 WHERE uuid = NEW.uuid;
+      END;
+      PRAGMA foreign_keys=ON;
+    `,
+  },
+  {
+    id: 14,
+    description: 'Make sync-journal triggers conflict-free on the web SQLite worker',
+    sql: `
+      DROP TRIGGER IF EXISTS notes_sync_insert;
+      CREATE TRIGGER notes_sync_insert AFTER INSERT ON notes BEGIN
+        INSERT INTO note_sync(uuid)
+        SELECT NEW.uuid WHERE NOT EXISTS (SELECT 1 FROM note_sync WHERE uuid = NEW.uuid);
+      END;
+      DROP TRIGGER IF EXISTS notes_sync_update;
+      CREATE TRIGGER notes_sync_update AFTER UPDATE ON notes BEGIN
+        UPDATE note_sync SET version = version + 1 WHERE uuid = NEW.uuid;
+      END;
+
+      DROP TRIGGER IF EXISTS projects_sync_insert;
+      CREATE TRIGGER projects_sync_insert AFTER INSERT ON projects BEGIN
+        INSERT INTO project_sync(kind, uuid)
+        SELECT 'project', NEW.id WHERE NOT EXISTS (
+          SELECT 1 FROM project_sync WHERE kind = 'project' AND uuid = NEW.id);
+      END;
+      DROP TRIGGER IF EXISTS projects_sync_update;
+      CREATE TRIGGER projects_sync_update AFTER UPDATE ON projects BEGIN
+        INSERT INTO project_sync(kind, uuid)
+        SELECT 'project', NEW.id WHERE NOT EXISTS (
+          SELECT 1 FROM project_sync WHERE kind = 'project' AND uuid = NEW.id);
+        UPDATE project_sync SET version = version + 1 WHERE kind = 'project' AND uuid = NEW.id;
+      END;
+
+      DROP TRIGGER IF EXISTS phases_sync_insert;
+      CREATE TRIGGER phases_sync_insert AFTER INSERT ON project_phases BEGIN
+        INSERT INTO project_sync(kind, uuid)
+        SELECT 'phase', NEW.id WHERE NOT EXISTS (
+          SELECT 1 FROM project_sync WHERE kind = 'phase' AND uuid = NEW.id);
+      END;
+      DROP TRIGGER IF EXISTS phases_sync_update;
+      CREATE TRIGGER phases_sync_update AFTER UPDATE ON project_phases BEGIN
+        INSERT INTO project_sync(kind, uuid)
+        SELECT 'phase', NEW.id WHERE NOT EXISTS (
+          SELECT 1 FROM project_sync WHERE kind = 'phase' AND uuid = NEW.id);
+        UPDATE project_sync SET version = version + 1 WHERE kind = 'phase' AND uuid = NEW.id;
+      END;
+
+      DROP TRIGGER IF EXISTS requirements_sync_insert;
+      CREATE TRIGGER requirements_sync_insert AFTER INSERT ON project_requirements BEGIN
+        INSERT INTO project_sync(kind, uuid)
+        SELECT 'requirement', NEW.id WHERE NOT EXISTS (
+          SELECT 1 FROM project_sync WHERE kind = 'requirement' AND uuid = NEW.id);
+      END;
+      DROP TRIGGER IF EXISTS requirements_sync_update;
+      CREATE TRIGGER requirements_sync_update AFTER UPDATE ON project_requirements BEGIN
+        INSERT INTO project_sync(kind, uuid)
+        SELECT 'requirement', NEW.id WHERE NOT EXISTS (
+          SELECT 1 FROM project_sync WHERE kind = 'requirement' AND uuid = NEW.id);
+        UPDATE project_sync SET version = version + 1 WHERE kind = 'requirement' AND uuid = NEW.id;
+      END;
+
+      DROP TRIGGER IF EXISTS notebooks_sync_insert;
+      CREATE TRIGGER notebooks_sync_insert AFTER INSERT ON notebooks BEGIN
+        INSERT INTO notebook_sync(kind, uuid)
+        SELECT 'notebook', NEW.id WHERE NOT EXISTS (
+          SELECT 1 FROM notebook_sync WHERE kind = 'notebook' AND uuid = NEW.id);
+      END;
+      DROP TRIGGER IF EXISTS notebooks_sync_update;
+      CREATE TRIGGER notebooks_sync_update AFTER UPDATE ON notebooks BEGIN
+        INSERT INTO notebook_sync(kind, uuid)
+        SELECT 'notebook', NEW.id WHERE NOT EXISTS (
+          SELECT 1 FROM notebook_sync WHERE kind = 'notebook' AND uuid = NEW.id);
+        UPDATE notebook_sync SET version = version + 1 WHERE kind = 'notebook' AND uuid = NEW.id;
+      END;
+
+      DROP TRIGGER IF EXISTS notebook_sections_sync_insert;
+      CREATE TRIGGER notebook_sections_sync_insert AFTER INSERT ON notebook_sections BEGIN
+        INSERT INTO notebook_sync(kind, uuid)
+        SELECT 'notebook_section', NEW.id WHERE NOT EXISTS (
+          SELECT 1 FROM notebook_sync WHERE kind = 'notebook_section' AND uuid = NEW.id);
+      END;
+      DROP TRIGGER IF EXISTS notebook_sections_sync_update;
+      CREATE TRIGGER notebook_sections_sync_update AFTER UPDATE ON notebook_sections BEGIN
+        INSERT INTO notebook_sync(kind, uuid)
+        SELECT 'notebook_section', NEW.id WHERE NOT EXISTS (
+          SELECT 1 FROM notebook_sync WHERE kind = 'notebook_section' AND uuid = NEW.id);
+        UPDATE notebook_sync SET version = version + 1 WHERE kind = 'notebook_section' AND uuid = NEW.id;
+      END;
+    `,
+  },
+  {
+    id: 15,
+    description: 'Queue already-trashed notes for their first trash-state sync',
+    sql: `
+      INSERT INTO note_sync(uuid)
+      SELECT n.uuid FROM notes n
+      WHERE n.trashed_at IS NOT NULL AND n.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM note_sync s WHERE s.uuid = n.uuid);
+      UPDATE note_sync SET version = version + 1
+      WHERE uuid IN (SELECT uuid FROM notes WHERE trashed_at IS NOT NULL AND deleted_at IS NULL);
     `,
   },
 ] as const;

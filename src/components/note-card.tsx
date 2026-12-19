@@ -91,7 +91,9 @@ export const NoteCard = memo(function NoteCard({ note, label, width, displayMode
     </View>
     {!titleOnly && note.pinned && <Text variant="labelSmall" style={{ color: ink }}>Pinned</Text>}
     {!titleOnly && !!note.preview && <View style={{ marginTop: theme.spacing[1], overflow: 'hidden' }}>
-       {note.kind === 'checklist' ? (() => {
+       {note.kind === 'canvas' ? <Text variant="bodyMedium" numberOfLines={previewLines} style={{ color: ink, opacity: 0.85 }}>
+         {note.preview === 'Drawing' ? '✎ Drawing' : note.preview}
+       </Text> : note.kind === 'checklist' ? (() => {
          const lines = note.preview.split('\n');
          const unchecked = lines.filter((l) => l.trimStart().startsWith('☐'));
          const checkedCount = lines.filter((l) => l.trimStart().startsWith('☑')).length;

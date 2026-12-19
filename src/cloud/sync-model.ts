@@ -46,6 +46,7 @@ export function mergeNotes(base: SyncNote | null, local: SyncNote, remote: SyncN
     kind: choose(base.kind, local.kind, remote.kind),
     pinned: choose(base.pinned, local.pinned, remote.pinned),
     archived: choose(base.archived, local.archived, remote.archived),
+    trashedAt: choose(base.trashedAt ?? null, local.trashedAt ?? null, remote.trashedAt ?? null),
     background: choose(base.background, local.background, remote.background),
     position: choose(base.position, local.position, remote.position),
     workspace: choose(base.workspace ?? 'personal', local.workspace ?? 'personal', remote.workspace ?? 'personal'),
@@ -95,6 +96,11 @@ export function mergeNotes(base: SyncNote | null, local: SyncNote, remote: SyncN
     }
   } else {
     note.items = choose(base.items, local.items, remote.items);
+  }
+  if (local.kind === 'canvas' || remote.kind === 'canvas' || base.kind === 'canvas') {
+    const canvas = choose(base.canvas, local.canvas, remote.canvas);
+    if (canvas) note.canvas = canvas;
+    else delete (note as { canvas?: unknown }).canvas;
   }
   if (note.sharedStyle) note.sharedStyle = { ...note.sharedStyle,
     indentation: note.sharedStyle.indentation.filter((id) => note.items.some((item) => item.id === id)) };

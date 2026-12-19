@@ -4,6 +4,7 @@ function draft(title: string): EditorDraft {
   return {
     title, body: '', kind: 'text', items: [], background: 'default', labelId: null,
     formats: {}, workspace: 'personal', projectPhaseId: null, projectDefault: false, notebookSectionId: null,
+    canvas: { version: 1, strokes: [], texts: [] },
   };
 }
 

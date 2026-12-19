@@ -15,7 +15,7 @@ export interface Note {
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
-  kind: 'text' | 'checklist';
+  kind: 'text' | 'checklist' | 'canvas';
   items: ChecklistItem[];
   background: string;
   labelId?: string | null;
@@ -25,12 +25,13 @@ export interface Note {
   projectPhaseId?: string | null;
   projectDefault?: boolean;
   notebookSectionId?: string | null;
+  canvas?: CanvasDoc;
 }
 
 export interface NoteInput {
   title: string;
   body: string;
-  kind?: 'text' | 'checklist';
+  kind?: 'text' | 'checklist' | 'canvas';
   items?: ChecklistItem[];
   background?: string;
   labelId?: string | null;
@@ -39,6 +40,7 @@ export interface NoteInput {
   projectPhaseId?: string | null;
   projectDefault?: boolean;
   notebookSectionId?: string | null;
+  canvas?: CanvasDoc;
 }
 
 export interface Label { id: string; name: string; color: string }
@@ -46,8 +48,14 @@ export interface TextFormat { heading?: 1 | 2; bold?: boolean; italic?: boolean;
 export type NoteFormats = Record<string, TextFormat>;
 export interface ChecklistItem { id: string; text: string; done: boolean; indented?: boolean }
 
+export type CanvasTool = 'pen' | 'marker' | 'eraser';
+export interface CanvasPoint { x: number; y: number; p: number }
+export interface CanvasStroke { id: string; tool: Exclude<CanvasTool, 'eraser'>; color: string; width: number; points: CanvasPoint[] }
+export interface CanvasTextBox { id: string; x: number; y: number; width: number; text: string; color: string; fontSize: number }
+export interface CanvasDoc { version: 1; strokes: CanvasStroke[]; texts: CanvasTextBox[] }
+
 export interface NotePreview extends Omit<Note, 'body'> {
   preview: string;
 }
 
-export const NOTE_LIMITS = { title: 200, body: 100_000, preview: 280, page: 40 } as const;
+export const NOTE_LIMITS = { title: 200, body: 100_000, preview: 280, page: 40, canvasBytes: 400_000, canvasStrokes: 3_000, canvasPoints: 120_000, canvasTexts: 200 } as const;

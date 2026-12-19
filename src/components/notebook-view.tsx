@@ -71,7 +71,7 @@ function swatch(color: string, theme: ReturnType<typeof useAppTheme>) {
 export function NotebookView({ notebookId, search, displayMode, onClose, onChanged }: Props) {
   const theme = useAppTheme();
   const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
+
   const [data, setData] = useState<NotebookData | null>(null);
   const [missing, setMissing] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -321,12 +321,10 @@ export function NotebookView({ notebookId, search, displayMode, onClose, onChang
         />}
     </View>
 
-    {Platform.OS !== 'web' && section && <View style={{ position: 'absolute', right: theme.spacing[4] + insets.right, bottom: theme.spacing[4] + insets.bottom }}>
-      <AddNoteActions expanded={adding} onToggle={() => setAdding(!adding)} onAdd={(kind) => {
-        setAdding(false);
-        router.push({ pathname: '/note', params: { kind, notebookSectionId: section.id } });
-      }} />
-    </View>}
+    {Platform.OS !== 'web' && section && <AddNoteActions expanded={adding} onToggle={() => setAdding(!adding)} onAdd={(kind) => {
+      setAdding(false);
+      router.push({ pathname: '/note', params: { kind, notebookSectionId: section.id } });
+    }} />}
 
     <Portal>
       <Dialog visible={rename !== null} onDismiss={() => setRename(null)}>

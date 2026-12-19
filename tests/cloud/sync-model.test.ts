@@ -5,7 +5,7 @@ import { noteBody } from '../../src/services/note-service';
 const base: SyncNote = {
   uuid: '9a788c1e-361b-420c-95ec-23c3ea02bbf5', title: 'Shopping', body: 'Original',
   pinned: false, archived: false, createdAt: '2026-01-01T00:00:00.000Z',
-  updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null,
+  updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null, trashedAt: null,
   kind: 'text', items: [], background: 'default', position: 1,
 };
 const checklist = (items: SyncNote['items']): SyncNote => {
@@ -25,6 +25,16 @@ it('syncs and merges notebook section membership as a note field', () => {
   });
   expect(parseSyncNote({ ...base, notebookSectionId: sectionId }).notebookSectionId).toBe(sectionId);
   expect(() => parseSyncNote({ ...base, notebookSectionId: 'not-a-uuid' })).toThrow();
+});
+
+it('syncs trash state as an independent note field', () => {
+  const trashedAt = '2026-02-02T00:00:00.000Z';
+  const local = { ...base, trashedAt };
+  expect(mergeNotes(base, local, { ...base, body: 'Their text' })).toMatchObject({
+    note: { trashedAt, body: 'Their text' }, conflict: null,
+  });
+  expect(parseSyncNote(local).trashedAt).toBe(trashedAt);
+  expect(() => parseSyncNote({ ...base, trashedAt: 'not-a-time' })).toThrow();
 });
 
 it('preserves the complete local version on competing text edits, regardless of device clock', () => {

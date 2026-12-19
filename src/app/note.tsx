@@ -13,7 +13,7 @@ import { NoteHistory, type EditorDraft } from '../services/note-history';
 import { useAppTheme } from '../theme';
 import { backgroundColor, backgroundImage, defaultImageOpacity, localImageOptions, withImageOpacity } from '../theme/backgrounds';
 import { importBackground } from '../integrations/local-images';
-import { changeIndent, checklistGroupEnd, deleteCompleted, insertItemAfter, moveChecklistGroup, removeChecklistItem, setGroupDone, splitChecklist, uncheckAll, updateItem } from '../services/checklist-service';
+import { backspaceEmptyChecklistItem, changeIndent, checklistGroupEnd, deleteCompleted, insertItemAfter, moveChecklistGroup, removeChecklistItem, setGroupDone, splitChecklist, uncheckAll, updateItem } from '../services/checklist-service';
 import { checklistAutoScrollStep, checklistDropTarget, idleDrag, type ChecklistDragState, type Point } from '../services/checklist-drag';
 import { dragTouchStyle } from '../components/drag-touch-style';
 import { showChecklistItemActions } from '../services/checklist-item-actions';
@@ -24,6 +24,8 @@ import { prefersLightInk } from '../services/color-picker';
 import { lightColors } from '../theme/tokens/colors';
 import { paragraphFormat } from '../services/note-paragraphs';
 import { NoteParagraphEditor } from '../components/note-paragraph-editor';
+import { CanvasNoteEditor } from '../components/canvas-note-editor';
+import { emptyCanvas } from '../services/canvas-doc';
 import { NoteBackgroundPicker } from '../components/note-background-picker';
 import { NoteColorPicker } from '../components/note-color-picker';
 import { asEditorNote, readSharedNote, SharedEditSession, type SharedNote } from '../cloud/collaboration';
@@ -48,8 +50,9 @@ interface ChecklistDragGeometry {
 export default function NoteScreen() {
   const { uuid, kind: requestedKind, labelId, shared, workspace, projectPhaseId, notebookSectionId } = useLocalSearchParams<{ uuid?: string; kind?: string; labelId?: string; shared?: string; workspace?: string; projectPhaseId?: string; notebookSectionId?: string }>();
   if (shared) return <SharedEditorLoader key={shared} id={shared} />;
+  const kind = requestedKind === 'checklist' ? 'checklist' : requestedKind === 'canvas' ? 'canvas' : 'text';
   return <EditorLoader key={uuid ?? requestedKind ?? 'new'} uuid={uuid} labelId={labelId}
-    kind={requestedKind === 'checklist' ? 'checklist' : 'text'} workspace={workspace === 'work' ? 'work' : 'personal'}
+    kind={kind} workspace={workspace === 'work' ? 'work' : 'personal'}
     projectPhaseId={projectPhaseId} notebookSectionId={notebookSectionId} />;
 }
 
@@ -106,6 +109,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     projectPhaseId: note?.projectPhaseId ?? projectPhaseId ?? null,
     projectDefault: note?.projectDefault ?? false,
     notebookSectionId: note?.notebookSectionId ?? notebookSectionId ?? null,
+    canvas: note?.canvas ?? emptyCanvas(),
   }));
   const [isPinned, setIsPinned] = useState(note?.pinned ?? false);
   const [isArchived, setIsArchived] = useState(note?.archived ?? false);
@@ -118,8 +122,19 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
   const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const itemInputs = useRef(new Map<string, TextInput>());
+  const titleInput = useRef<TextInput>(null);
   const [field, setField] = useState(newKind === 'checklist' || note?.kind === 'checklist' ? 'title' : 'paragraph:0');
 
+  const focusAtEnd = useCallback((input: TextInput | null | undefined, column: number) => {
+    if (!input) return;
+    input.focus();
+    if (Platform.OS === 'web' && 'setSelectionRange' in input && typeof input.setSelectionRange === 'function') {
+      input.setSelectionRange(column, column);
+    } else input.setSelection?.(column, column);
+  }, []);
+  const focusTitle = useCallback(() => {
+    requestAnimationFrame(() => focusAtEnd(titleInput.current, latest.current.title.length));
+  }, [focusAtEnd]);
   useEffect(() => {
     if (!focusItem) return;
     let cancelled = false;
@@ -127,14 +142,14 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
       if (cancelled) return;
       const input = itemInputs.current.get(focusItem);
       if (input) {
-        input.focus();
+        focusAtEnd(input, latest.current.items.find((entry) => entry.id === focusItem)?.text.length ?? 0);
         return;
       }
       if (tries < 20) setTimeout(() => requestAnimationFrame(() => tryFocus(tries + 1)), 16);
     };
     requestAnimationFrame(() => tryFocus(0));
     return () => { cancelled = true; };
-  }, [focusItem]);
+  }, [focusItem, focusAtEnd]);
   const [formatOpen, setFormatOpen] = useState(false);
   const [colorOpen, setColorOpen] = useState<'text' | 'background' | null>(null);
   const [opacityInput, setOpacityInput] = useState<string | null>(null);
@@ -413,6 +428,19 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
   const dragStart = dragItem === null ? -1 : groups.get(dragItem) ?? -1;
   const dragEnd = dragStart < 0 ? -1 : items[dragStart].indented ? dragStart + 1 : checklistGroupEnd(items, dragStart);
   const itemKey = (id: string) => `item:${id}`;
+  const handleItemBackspace = (item: ChecklistItem) => {
+    if (disabled) return false;
+    const target = backspaceEmptyChecklistItem(latest.current.items, item.id);
+    if (!target) return false;
+    setItems(() => target.items, `delete:${item.id}`);
+    if (target.previousId) setFocusItem(target.previousId);
+    else {
+      setFocusItem(null);
+      setField('title');
+      focusTitle();
+    }
+    return true;
+  };
   const renderItem = (item: ChecklistItem, section: ChecklistItem[]) => {
     const index = groups.get(item.id) ?? -1;
     const dragging = index >= dragStart && index < dragEnd;
@@ -480,6 +508,10 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
         setItems((previous) => insertItemAfter(previous, item.id, id), `add:${item.id}`);
         setFocusItem(id);
       }} submitBehavior="submit" returnKeyType="next"
+      onKeyPress={(event) => {
+        if (event.nativeEvent.key !== 'Backspace') return;
+        if (handleItemBackspace(item)) event.preventDefault();
+      }}
       placeholderTextColor={hint} value={item.text} maxLength={1000} editable={!disabled}
       onChangeText={(text) => setItems((previous) => updateItem(previous, item.id, { text }), itemKey(item.id), true)}
        style={[theme.fonts.bodyLarge, styles.item, textFormatStyle(draft.formats[itemKey(item.id)], ink, item.done),
@@ -531,7 +563,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
             disabled={disabled} onPress={async () => { try { const { setNoteFlag } = await import('../database/notes'); await setNoteFlag(autosave.uuid!, 'archived', !isArchived); setIsArchived(!isArchived); } catch { setError('Could not update archive.'); } }} style={styles.roundedSquare} />}
        </View>
        <View style={{ paddingHorizontal: theme.spacing[4], marginTop: theme.spacing[4] }}>
-         <TextInput placeholder={t('title')} accessibilityLabel={t('title')} underlineColorAndroid="transparent"
+         <TextInput ref={titleInput} placeholder={t('title')} accessibilityLabel={t('title')} underlineColorAndroid="transparent"
              onFocus={() => setField('title')}
              placeholderTextColor={hint} style={[theme.fonts.headlineSmall, styles.field, textFormatStyle(draft.formats.title, ink),
                 editorTextStyle([theme.fonts.headlineSmall, textFormatStyle(draft.formats.title, ink)])]}
@@ -554,7 +586,10 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
               onPress={() => setDoneOpen(!doneOpen)}>Done ({items.filter((item) => item.done).length})</Button>}
               {doneOpen && <View style={{ gap: theme.spacing[6] * 0.75 }}>{done.map((item) => renderItem(item, done))}</View>}
               {labelBadge}
-          </KeyboardAwareScrollView> : <NoteParagraphEditor body={body} formats={draft.formats} ink={ink} hint={hint} disabled={disabled}
+          </KeyboardAwareScrollView> : kind === 'canvas' ? <View style={{ flex: 1, paddingHorizontal: theme.spacing[2], paddingVertical: theme.spacing[2] }}>
+            <CanvasNoteEditor doc={draft.canvas} disabled={disabled} onChange={(canvas) => edit({ canvas }, 'canvas')} />
+            {labelBadge}
+          </View> : <NoteParagraphEditor body={body} formats={draft.formats} ink={ink} hint={hint} disabled={disabled}
              footer={labelBadge} onFocus={setField} onEdit={(body, formats) => edit({ body, formats }, field, true)} />}
        </View>
        {appearanceOpen && <NoteBackgroundPicker value={background} disabled={disabled} onSelect={setBackground}
@@ -580,11 +615,11 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
         <View style={[styles.row, { paddingHorizontal: theme.spacing[3], paddingBottom: theme.spacing[5], paddingTop: theme.spacing[2], gap: theme.spacing[1] }]}>
           <IconButton icon="palette-outline" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Note background" accessibilityState={{ expanded: appearanceOpen }}
             disabled={disabled} onPress={() => { setFormatOpen(false); setAppearanceOpen(!appearanceOpen); }} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
-         <IconButton icon="format-text" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Text formatting" accessibilityState={{ expanded: formatOpen }}
+         {kind !== 'canvas' && <IconButton icon="format-text" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Text formatting" accessibilityState={{ expanded: formatOpen }}
            disabled={disabled} onPress={() => {
               setAppearanceOpen(false);
              setFormatOpen(!formatOpen);
-           }} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
+           }} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />}
           {!shared && <IconButton icon="label-outline" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Choose label" disabled={disabled} onPress={async () => {
            try { setLabels(await getLabels()); setLabelsOpen(true); }
            catch { setError('Could not load labels. Try again.'); }

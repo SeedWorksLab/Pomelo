@@ -6,6 +6,7 @@ import { serializeWrite } from './write-queue';
 import { notifyNotesChanged } from '../services/note-events';
 import { mergeNotes } from '../cloud/sync-model';
 import { buildSharedStyle } from '../cloud/shared-style';
+import { canvasPreview, emptyCanvas, normalizeCanvas, parseCanvasDoc, safeCanvasDoc, serializeCanvas } from '../services/canvas-doc';
 
 async function localWrite<T>(work: (db: SQLiteDatabase) => Promise<T>): Promise<T> {
   const value = await serializeWrite(async () => work(await getDatabase()));
@@ -34,16 +35,19 @@ interface NoteRow {
   notebook_section_id?: string | null;
 }
 
-function rowToNote(row: NoteRow): Note {
+function rowToNote(row: NoteRow & { canvas_json?: string }): Note {
+  const canvas = safeCanvasDoc((row as { canvas_json?: string }).canvas_json ?? '');
   return {
     uuid: row.uuid, title: row.title, body: row.body,
     pinned: row.pinned === 1, archived: row.archived === 1,
     createdAt: row.created_at, updatedAt: row.updated_at, deletedAt: row.deleted_at,
     kind: row.kind, items: JSON.parse(row.items_json || '[]') as Note['items'], background: row.background,
     labelId: row.label_id, trashedAt: row.trashed_at, formats: JSON.parse(row.format_json) as Note['formats'],
-    workspace: (row as any).workspace ?? 'personal', projectPhaseId: (row as any).project_phase_id ?? null,
-    projectDefault: ((row as any).project_default ?? 0) === 1,
-    notebookSectionId: (row as any).notebook_section_id ?? null,
+    workspace: (row as { workspace?: string }).workspace as Note['workspace'] ?? 'personal',
+    projectPhaseId: (row as { project_phase_id?: string | null }).project_phase_id ?? null,
+    projectDefault: ((row as { project_default?: number }).project_default ?? 0) === 1,
+    notebookSectionId: (row as { notebook_section_id?: string | null }).notebook_section_id ?? null,
+    ...(row.kind === 'canvas' ? { canvas } : {}),
   };
 }
 
@@ -85,12 +89,12 @@ export async function getNotes(
     filter = 'trashed_at IS NULL AND archived = ? AND project_phase_id IS NULL AND notebook_section_id IS NULL';
     args.push(archived ? 1 : 0);
   }
-  const rows = await database.getAllAsync<NoteRow>(
+  const rows = await database.getAllAsync<NoteRow & { canvas_json?: string }>(
     `SELECT uuid, title, substr(body, 1, ?) AS body, pinned, archived,
       created_at, updated_at, deleted_at, kind, items_json, background, label_id, trashed_at,
       (SELECT json_group_object(key, value) FROM json_each(notes.format_json)
         WHERE key IN ('title', 'body') OR (key GLOB 'paragraph:[0-9]*' AND CAST(substr(key, 11) AS INTEGER) < ?)) AS format_json,
-      workspace, project_phase_id, project_default, notebook_section_id FROM notes
+      workspace, project_phase_id, project_default, notebook_section_id, canvas_json FROM notes
       WHERE deleted_at IS NULL AND ${filter}
       AND (title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')
       ORDER BY pinned DESC, position ASC, updated_at DESC, uuid ASC LIMIT ? OFFSET ?`,
@@ -100,7 +104,7 @@ export async function getNotes(
     const { body, ...note } = rowToNote(row);
     const preview = note.kind === 'checklist'
       ? note.items.slice(0, NOTE_LIMITS.preview).map((item) => `${item.indented ? '  ' : ''}${item.done ? '☑' : '☐'} ${item.text}`).join('\n').slice(0, NOTE_LIMITS.preview)
-      : body;
+      : note.kind === 'canvas' ? canvasPreview(note.canvas ?? emptyCanvas()) : body;
     return { ...note, preview };
   });
 }
@@ -112,17 +116,18 @@ export async function createNote(input: NoteInput, db?: SQLiteDatabase): Promise
   const database = db ?? (await getDatabase());
   const now = new Date().toISOString();
   // SQLite generates a random UUID v4 locally, with no native crypto dependency.
+  const canvas = input.kind === 'canvas' ? serializeCanvas(normalizeCanvas(input)) : '';
   const row = await database.getFirstAsync<{ uuid: string }>(
-    `INSERT INTO notes (uuid, title, body, created_at, updated_at, kind, items_json, background, label_id, format_json, position, workspace, project_phase_id, project_default, notebook_section_id)
+    `INSERT INTO notes (uuid, title, body, created_at, updated_at, kind, items_json, background, label_id, format_json, position, workspace, project_phase_id, project_default, notebook_section_id, canvas_json)
       VALUES (
         lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' ||
         substr(lower(hex(randomblob(2))), 2) || '-' ||
         substr('89ab', (abs(random()) & 3) + 1, 1) || substr(lower(hex(randomblob(2))), 2) ||
          '-' || lower(hex(randomblob(6))), ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        (SELECT COALESCE(MIN(position), 0) - 1 FROM notes), ?, ?, ?, ?
+        (SELECT COALESCE(MIN(position), 0) - 1 FROM notes), ?, ?, ?, ?, ?
       ) RETURNING uuid`, input.title, noteBody(input), now, now, input.kind ?? 'text',
      JSON.stringify(input.items ?? []), input.background ?? 'default', input.labelId ?? null, JSON.stringify(input.formats ?? {}),
-     input.workspace ?? 'personal', input.projectPhaseId ?? null, input.projectDefault ? 1 : 0, input.notebookSectionId ?? null,
+     input.workspace ?? 'personal', input.projectPhaseId ?? null, input.projectDefault ? 1 : 0, input.notebookSectionId ?? null, canvas,
   );
   if (!row) throw new Error('The note could not be saved.');
   return row.uuid;
@@ -135,12 +140,13 @@ export async function updateNote(uuid: string, input: NoteInput, db?: SQLiteData
   const database = db ?? (await getDatabase());
   const sharing = await database.getFirstAsync<{ shared_style_sync: number }>('SELECT shared_style_sync FROM notes WHERE uuid = ?', uuid);
   if (sharing?.shared_style_sync) buildSharedStyle(input);
+  const canvas = input.kind === 'canvas' ? serializeCanvas(normalizeCanvas(input)) : '';
   const result = await database.runAsync(
-    `UPDATE notes SET title = ?, body = ?, updated_at = ?, kind = ?, items_json = ?, background = ?, label_id = ?, format_json = ?, workspace = COALESCE(?, workspace)
+    `UPDATE notes SET title = ?, body = ?, updated_at = ?, kind = ?, items_json = ?, background = ?, label_id = ?, format_json = ?, workspace = COALESCE(?, workspace), canvas_json = ?
       WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL`,
     input.title, noteBody(input), new Date().toISOString(), input.kind ?? 'text',
     JSON.stringify(input.items ?? []), input.background ?? 'default', input.labelId ?? null, JSON.stringify(input.formats ?? {}),
-    input.workspace ?? null, uuid,
+    input.workspace ?? null, canvas, uuid,
   );
   if (result.changes !== 1) throw new Error('The note no longer exists.');
 }
@@ -180,11 +186,13 @@ export async function saveNoteDraft(input: NoteInput, base: Note | null): Promis
     });
     // Keep the *editor's* field values as the baseline. Unseen remote changes
     // must not be interpreted as local edits on the next autosave.
-    return { ...saved, title: input.title, body: noteBody(input), kind: input.kind ?? 'text',
+    const kind = input.kind ?? 'text';
+    return { ...saved, title: input.title, body: noteBody(input), kind,
       background: input.background ?? 'default', items: input.items ?? [], formats: input.formats ?? {},
       workspace: input.workspace ?? saved.workspace ?? 'personal', projectPhaseId: input.projectPhaseId ?? saved.projectPhaseId ?? null,
       projectDefault: input.projectDefault ?? saved.projectDefault ?? false,
-      notebookSectionId: input.notebookSectionId ?? saved.notebookSectionId ?? null };
+      notebookSectionId: input.notebookSectionId ?? saved.notebookSectionId ?? null,
+      ...(kind === 'canvas' ? { canvas: normalizeCanvas(input) } : { canvas: undefined }) };
   });
 }
 
@@ -242,8 +250,9 @@ export async function deleteNote(uuid: string, db?: SQLiteDatabase): Promise<voi
 
 export async function setNoteTrashed(uuid: string, trashed: boolean, db?: SQLiteDatabase): Promise<void> {
   if (!db) return localWrite((database) => setNoteTrashed(uuid, trashed, database));
-  const result = await db.runAsync('UPDATE notes SET trashed_at = ? WHERE uuid = ? AND deleted_at IS NULL',
-    trashed ? new Date().toISOString() : null, uuid);
+  const now = new Date().toISOString();
+  const result = await db.runAsync('UPDATE notes SET trashed_at = ?, updated_at = ? WHERE uuid = ? AND deleted_at IS NULL',
+    trashed ? now : null, now, uuid);
   if (result.changes !== 1) throw new Error('The note no longer exists.');
 }
 
@@ -262,7 +271,7 @@ export async function moveNoteToPhase(uuid: string, projectPhaseId: string, db?:
 }
 
 const eraseTrash = `UPDATE notes SET title = '', body = '', items_json = '[]', background = 'default',
-  label_id = NULL, format_json = '{}', trashed_at = NULL, updated_at = ?, deleted_at = ?
+  label_id = NULL, format_json = '{}', canvas_json = '', trashed_at = NULL, updated_at = ?, deleted_at = ?
   WHERE deleted_at IS NULL AND trashed_at IS NOT NULL`;
 
 export async function eraseTrashedNote(uuid: string, db?: SQLiteDatabase): Promise<void> {

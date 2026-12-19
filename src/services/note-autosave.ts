@@ -49,9 +49,12 @@ export class NoteAutosave {
       try {
         if (problem) throw new Error(problem);
         this.base = await this.write(draft, this.base);
-      } catch {
+      } catch (error) {
         this.pending ??= draft;
-        this.report('error', problem ?? 'Could not save locally. Your edits are still here. Try again.');
+        const message = problem
+          ?? (error instanceof Error && error.message ? error.message : null)
+          ?? 'Could not save locally. Your edits are still here. Try again.';
+        this.report('error', message);
         return false;
       }
     }

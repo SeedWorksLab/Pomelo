@@ -42,12 +42,14 @@ async function seedNotebook(name = 'Reading') {
 }
 
 it('creates a notebook with one default section and keeps existing notes intact', async () => {
+  const canvasMigration = MIGRATIONS.find((migration) => migration.id === 11);
+  if (!canvasMigration) throw new Error('Canvas migration is missing.');
   const legacy = new DatabaseSync(':memory:');
   try {
-    for (const migration of MIGRATIONS.slice(0, -1)) legacy.exec(migration.sql);
+    for (const migration of MIGRATIONS.filter((item) => item.id < canvasMigration.id)) legacy.exec(migration.sql);
     legacy.prepare(`INSERT INTO notes(uuid, title, body, created_at, updated_at)
       VALUES ('old', 'Existing', 'Keep me', '2026-01-01', '2026-01-01')`).run();
-    legacy.exec(MIGRATIONS[MIGRATIONS.length - 1].sql);
+    legacy.exec(canvasMigration.sql);
     expect(legacy.prepare('SELECT uuid, title, notebook_section_id FROM notes').get())
       .toEqual({ uuid: 'old', title: 'Existing', notebook_section_id: null });
   } finally { legacy.close(); }
