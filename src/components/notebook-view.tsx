@@ -5,7 +5,6 @@ import { router, useNavigation } from 'expo-router';
 import {
   ActivityIndicator, Button, Card, Dialog, Divider, IconButton, List, Menu, Portal, Text,
 } from 'react-native-paper';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddNoteActions } from './add-note-actions';
 import { QuickNoteComposer } from './quick-note-composer';
 import { AutoDismissTextInput } from './auto-dismiss-text-input';
@@ -14,6 +13,16 @@ import { NoteColorPicker } from './note-color-picker';
 import { useNoteDropPreview } from './use-note-drop-preview';
 import { useReducedMotion } from './use-reduced-motion';
 import { useAppTheme } from '../theme';
+import {
+  archiveNotebook, createSection, DEFAULT_SECTION_COLOR, deleteSection, getNotebook,
+  getSections, renameNotebook, trashNotebook, updateSection,
+} from '../database/notebooks';
+import { getNotes, moveNote, setNotesFlag, setNotesTrashed } from '../database/notes';
+import { onNotesChanged } from '../services/note-events';
+import { planNoteMove } from '../services/note-order';
+import { getNoteGridLayout } from '../services/note-grid';
+import type { Notebook, NotebookSection } from '../models/notebook';
+import type { NoteDisplayMode, NotePreview } from '../models/note';
 
 function confirmAction(title: string, message: string, confirmText: string, onConfirm: () => void) {
   if (Platform.OS === 'web') {
@@ -31,17 +40,6 @@ function confirmAction(title: string, message: string, confirmText: string, onCo
     { text: confirmText, style: 'destructive', onPress: onConfirm },
   ]);
 }
-
-import {
-  archiveNotebook, createSection, DEFAULT_SECTION_COLOR, deleteSection, getNotebook,
-  getSections, renameNotebook, trashNotebook, updateSection,
-} from '../database/notebooks';
-import { getNotes, moveNote, setNotesFlag, setNotesTrashed } from '../database/notes';
-import { onNotesChanged } from '../services/note-events';
-import { planNoteMove } from '../services/note-order';
-import { getNoteGridLayout } from '../services/note-grid';
-import type { Notebook, NotebookSection } from '../models/notebook';
-import type { NoteDisplayMode, NotePreview } from '../models/note';
 
 interface NotebookData { notebook: Notebook; sections: NotebookSection[] }
 
@@ -90,10 +88,14 @@ export function NotebookView({ notebookId, search, displayMode, onClose, onChang
   const moving = useRef(false);
   const reducedMotion = useReducedMotion();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectionKey = `${notebookId}\0${sectionId ?? ''}\0${search}`;
+  const [prevSelectionKey, setPrevSelectionKey] = useState(selectionKey);
+  if (selectionKey !== prevSelectionKey) {
+    setPrevSelectionKey(selectionKey);
+    setSelectedIds([]);
+  }
 
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
-  useEffect(() => { setSelectedIds([]); }, [notebookId]);
-  useEffect(() => { setSelectedIds([]); }, [sectionId, search]);
 
   useEffect(() => {
     let live = true;

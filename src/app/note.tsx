@@ -205,6 +205,16 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     ]).start(({ finished }) => { if (finished) setMoreMounted(false); });
   }, [moreOverlayOpacity, moreSheetOffset]);
 
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [action, setAction] = useState<'items' | 'note' | null>(null);
+  const [status, setStatus] = useState<SaveStatus>(note ? 'saved' : 'idle');
+  const [error, setError] = useState<string | null>(null);
+  const [savingExit, setDisabled] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [shareRole, setShareRole] = useState(shared?.initial.role);
+  const [shareUnavailable, setShareUnavailable] = useState(false);
+  const [sharedSession] = useState(() => shared ? new SharedEditSession(client, shared.id, shared.initial.record) : null);
+
   const loadMoveTargets = useCallback(async () => {
     setMoveLoading(true);
     try {
@@ -222,22 +232,13 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     } finally {
       setMoveLoading(false);
     }
-  }, []);
+  }, [setError]);
 
   const openMove = useCallback(() => {
     closeMore();
     setMoveOpen(true);
     void loadMoveTargets();
-  }, [closeMore, loadMoveTargets]);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
-  const [action, setAction] = useState<'items' | 'note' | null>(null);
-  const [status, setStatus] = useState<SaveStatus>(note ? 'saved' : 'idle');
-  const [error, setError] = useState<string | null>(null);
-  const [savingExit, setDisabled] = useState(false);
-  const [membersOpen, setMembersOpen] = useState(false);
-  const [shareRole, setShareRole] = useState(shared?.initial.role);
-  const [shareUnavailable, setShareUnavailable] = useState(false);
-  const [sharedSession] = useState(() => shared ? new SharedEditSession(client, shared.id, shared.initial.record) : null);
+  }, [closeMore, loadMoveTargets, setMoveOpen]);
   const disabled = savingExit || !!shared && (shareRole !== 'editor' || shareUnavailable);
   const leaving = useRef(false);
   const allowExit = useRef(false);
@@ -367,7 +368,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     } finally {
       setMoveLoading(false);
     }
-  }, [autosave, edit, history, syncHistory]);
+  }, [autosave, edit, history, syncHistory, setError, setMoveOpen]);
 
   const setItems = (change: (current: ChecklistItem[]) => ChecklistItem[], key = 'items', group = false) => {
     const items = change(latest.current.items);

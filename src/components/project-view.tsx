@@ -6,7 +6,6 @@ import {
   ActivityIndicator, Button, Card, Checkbox, Dialog, Divider, IconButton, List, Menu,
   Portal, ProgressBar, SegmentedButtons, Text,
 } from 'react-native-paper';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddNoteActions } from './add-note-actions';
 import { QuickNoteComposer } from './quick-note-composer';
 import { AutoDismissTextInput } from './auto-dismiss-text-input';
@@ -14,6 +13,18 @@ import { NoteCard } from './note-card';
 import { useNoteDropPreview } from './use-note-drop-preview';
 import { useReducedMotion } from './use-reduced-motion';
 import { useAppTheme } from '../theme';
+import {
+  archiveProject, createPhase, createRequirement, deletePhase, deleteRequirement, getPhases,
+  getProject, getProjectStats, getRequirements, renameProject, setProjectStatus, trashProject,
+  updatePhase, updateRequirement,
+} from '../database/projects';
+import { getNotes, moveNote, setNotesFlag, setNotesTrashed } from '../database/notes';
+import { onNotesChanged } from '../services/note-events';
+import { planNoteMove } from '../services/note-order';
+import { getNoteGridLayout } from '../services/note-grid';
+import { formatEur } from '../services/project-progress';
+import type { Project, ProjectPhase, ProjectRequirement, ProjectStats, ProjectStatus } from '../models/project';
+import type { NoteDisplayMode, NotePreview } from '../models/note';
 
 function confirmAction(title: string, message: string, confirmText: string, onConfirm: () => void) {
   if (Platform.OS === 'web') {
@@ -31,19 +42,6 @@ function confirmAction(title: string, message: string, confirmText: string, onCo
     { text: confirmText, style: 'destructive', onPress: onConfirm },
   ]);
 }
-
-import {
-  archiveProject, createPhase, createRequirement, deletePhase, deleteRequirement, getPhases,
-  getProject, getProjectStats, getRequirements, renameProject, setProjectStatus, trashProject,
-  updatePhase, updateRequirement,
-} from '../database/projects';
-import { getNotes, moveNote, setNotesFlag, setNotesTrashed } from '../database/notes';
-import { onNotesChanged } from '../services/note-events';
-import { planNoteMove } from '../services/note-order';
-import { getNoteGridLayout } from '../services/note-grid';
-import { formatEur } from '../services/project-progress';
-import type { Project, ProjectPhase, ProjectRequirement, ProjectStats, ProjectStatus } from '../models/project';
-import type { NoteDisplayMode, NotePreview } from '../models/note';
 
 interface ProjectData {
   project: Project;
@@ -94,10 +92,14 @@ export function ProjectView({ projectId, search, displayMode, onClose, onChanged
   const moving = useRef(false);
   const reducedMotion = useReducedMotion();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectionKey = `${projectId}\0${phaseId ?? ''}\0${search}`;
+  const [prevSelectionKey, setPrevSelectionKey] = useState(selectionKey);
+  if (selectionKey !== prevSelectionKey) {
+    setPrevSelectionKey(selectionKey);
+    setSelectedIds([]);
+  }
 
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
-  useEffect(() => { setSelectedIds([]); }, [projectId]);
-  useEffect(() => { setSelectedIds([]); }, [phaseId, search]);
 
   useEffect(() => {
     let live = true;

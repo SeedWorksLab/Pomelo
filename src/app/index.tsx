@@ -4,7 +4,7 @@ import { FlashList } from '@shopify/flash-list';
 import { router, useNavigation } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { ActivityIndicator, Appbar, Button, Card, Dialog, List, Portal, Searchbar, SegmentedButtons, Text } from 'react-native-paper';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { AutoDismissTextInput } from '../components/auto-dismiss-text-input';
 import { NoteCard } from '../components/note-card';
 import { DisplayModeToggle } from '../components/display-mode-toggle';
@@ -194,7 +194,12 @@ export default function NotesScreen() {
     return () => clearTimeout(timer);
   }, [query]);
 
-  useEffect(() => { setSelectedIds([]); }, [section, search]);
+  const selectionKey = `${section}\0${search}`;
+  const [prevSelectionKey, setPrevSelectionKey] = useState(selectionKey);
+  if (selectionKey !== prevSelectionKey) {
+    setPrevSelectionKey(selectionKey);
+    setSelectedIds([]);
+  }
 
   const refresh = useCallback(() => {
     const current = ++request.current;

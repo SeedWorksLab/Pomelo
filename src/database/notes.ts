@@ -6,7 +6,7 @@ import { serializeWrite } from './write-queue';
 import { notifyNotesChanged } from '../services/note-events';
 import { mergeNotes } from '../cloud/sync-model';
 import { buildSharedStyle } from '../cloud/shared-style';
-import { canvasPreview, emptyCanvas, normalizeCanvas, parseCanvasDoc, safeCanvasDoc, serializeCanvas } from '../services/canvas-doc';
+import { canvasPreview, emptyCanvas, normalizeCanvas, safeCanvasDoc, serializeCanvas } from '../services/canvas-doc';
 
 async function localWrite<T>(work: (db: SQLiteDatabase) => Promise<T>): Promise<T> {
   const value = await serializeWrite(async () => work(await getDatabase()));
