@@ -2,13 +2,13 @@
   "expo": {
     "name": "Pomelo",
     "slug": "pomelo",
-    "version": "0.5.6",
+    "version": "0.5.7",
     "icon": "./assets/pomelo-logo.jpg",
     "scheme": "pomelo",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "lab.seedworks.pomelo",
-      "versionCode": 12,
+      "versionCode": 13,
       "softwareKeyboardLayoutMode": "resize",
       "allowBackup": false,
       "blockedPermissions": [
