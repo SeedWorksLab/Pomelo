@@ -33,6 +33,10 @@ interface Props {
   onDropNotebook?: (id: string, targetId: string, placement: ProjectDropTarget['placement']) => void;
   onClose: () => void;
   onSelect: (destination: NoteSection | 'settings') => void;
+  /** Controlled drawer width progress in pixels (0 closed .. drawerWidth open). */
+  progress?: Animated.Value;
+  /** Drawer width in pixels; required when progress is provided. */
+  drawerWidthPx?: number;
 }
 
 interface RowBounds { id: string; y: number; height: number }
@@ -45,17 +49,21 @@ const parseRowKey = (key: string): { kind: TreeKind; id: string } => {
 
 export function NavigationDrawer({ visible, overlay = false, section, labels, projects = [], notebooks = [],
   onAddLabel, onAddProject, onOpenProject, onDropProject, onAddNotebook, onOpenNotebook, onDropNotebook,
-  onClose, onSelect }: Props) {
+  onClose, onSelect, progress, drawerWidthPx }: Props) {
   const theme = useAppTheme();
   const { t } = useLanguage();
   const cloud = useCloud();
   const navigation = useNavigation();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const drawerWidth = Math.min(320, width * 0.8);
-  const [animatedWidth] = useState(() => new Animated.Value(0));
+  const drawerWidth = drawerWidthPx ?? Math.min(320, width * 0.8);
+  const [internalWidth] = useState(() => new Animated.Value(0));
+  const animatedWidth = progress ?? internalWidth;
   const [mounted, setMounted] = useState(visible);
   const reduceMotion = useReducedMotion();
+  // Mount immediately when opened (render-time adjustment avoids setState-in-effect).
+  if (visible && !mounted) setMounted(true);
+  const shown = visible || mounted;
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<ProjectDropTarget | null>(null);
@@ -75,12 +83,20 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
   useEffect(() => { onDropNotebookRef.current = onDropNotebook; }, [onDropNotebook]);
 
   useEffect(() => {
-    const animation = Animated.timing(animatedWidth, {
+    if (progress) return;
+    const animation = Animated.timing(internalWidth, {
       toValue: visible ? drawerWidth : 0, duration: reduceMotion ? 0 : 180, useNativeDriver: false,
     });
     animation.start(({ finished }) => { if (finished) setMounted(visible); });
     return () => animation.stop();
-  }, [animatedWidth, drawerWidth, reduceMotion, visible]);
+  }, [progress, internalWidth, drawerWidth, reduceMotion, visible]);
+
+  // When controlled by a gesture, unmount once it has fully closed.
+  useEffect(() => {
+    if (!progress || visible) return;
+    const id = progress.addListener(({ value }) => { if (value <= 0) setMounted(false); });
+    return () => progress.removeListener(id);
+  }, [progress, visible]);
 
   useEffect(() => {
     if (!visible) return;
@@ -378,9 +394,9 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
   };
 
   return <Animated.View style={{ width: overlay ? drawerWidth : animatedWidth, overflow: 'hidden', ...(overlay ? { height: '100%' } : {}) }}
-    pointerEvents={visible ? 'auto' : 'none'} accessibilityElementsHidden={!visible}
-    importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
-    {(visible || mounted) && <Animated.View style={[styles.drawer, {
+    pointerEvents={shown ? 'auto' : 'none'} accessibilityElementsHidden={!shown}
+    importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}>
+    {shown && <Animated.View style={[styles.drawer, {
         width: drawerWidth, backgroundColor: theme.colors.surface,
         borderRightColor: theme.colors.outlineVariant,
         transform: [{ translateX: Animated.subtract(animatedWidth, drawerWidth) }],
@@ -401,7 +417,7 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
               : <Avatar.Icon size={48} icon="account" accessibilityLabel="Seed account" />}
             <Text variant="titleMedium" numberOfLines={2}>{cloud.username}</Text>
             <Text variant="bodySmall" accessibilityLiveRegion="polite">
-              {cloud.error ? 'Sync needs attention in Settings' : cloud.busy ? 'Syncing…' : cloud.message}
+              {cloud.offline ? t('offlineLocal') : cloud.error ? 'Sync needs attention in Settings' : cloud.busy ? 'Syncing…' : cloud.message}
             </Text>
           </View>}
           <Divider />

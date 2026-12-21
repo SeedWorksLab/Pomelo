@@ -1,6 +1,6 @@
 import { applyRemoteNotebookPage, applyRemotePage, applyRemoteProjectPage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, getPendingNotebookEntities, getPendingProjectEntities, hasPendingNotes, hasPendingNotebookEntities, hasPendingProjectEntities, setCloudEnabled } from '../database/cloud-sync';
 import { notifyNotesChanged } from '../services/note-events';
-import { CloudHttpError, CloudResponseLimitError, cloudRequest } from './transport';
+import { CloudHttpError, CloudResponseLimitError, cloudRequest, isCloudOfflineError } from './transport';
 import { isRecord, parseRemoteNote, UUID } from './validation';
 import { parseRemoteEntity } from './project-validation';
 import { parseRemoteNotebookEntity } from './notebook-validation';
@@ -12,20 +12,33 @@ import { parseCustomCloud, SEED_CLOUD_ORIGIN, type CustomCloud } from './network
 import { oauthClientId, verifyOAuthClaims } from './oauth-policy';
 import * as sessionStorage from './session-storage';
 import { prepareSeedUsageReport } from './usage';
+import { parseSeedProfile } from './profile-validation';
+import { readCachedProfile, removeCachedProfile, storeCachedProfile } from './profile-cache';
 
 interface Session { accessToken: string; refreshToken: string; owner: string; expiresAt: number }
 export interface CloudStatus {
-  signedIn: boolean; busy: boolean; username: string; picture: string | null;
+  signedIn: boolean; busy: boolean; offline: boolean; username: string; picture: string | null;
   message: string; error: string; lastSyncedAt: string | null;
   continuing: boolean;
   server: string | null;
   owner?: string;
 }
 const initial: CloudStatus = {
-  signedIn: false, busy: false, username: '', picture: null,
+  signedIn: false, busy: false, offline: false, username: '', picture: null,
   message: 'Cloud sync is off. Notes are saved locally.', error: '', lastSyncedAt: null,
   continuing: false, server: null,
 };
+
+/** Connectivity is a normal state, not a sync failure to show in Account settings. */
+function cloudFailure(error: unknown): Pick<CloudStatus, 'offline' | 'error' | 'message'> {
+  if (isCloudOfflineError(error)) return {
+    offline: true, error: '', message: 'Offline. Local notes are safe and sync resumes automatically.',
+  };
+  return {
+    offline: false, error: error instanceof Error ? error.message : String(error),
+    message: 'Local saving is still available.',
+  };
+}
 
 function parseSession(value: unknown): Session {
   if (!isRecord(value) || !isRecord(value.user) || typeof value.user.id !== 'string' || !UUID.test(value.user.id)
@@ -83,6 +96,7 @@ export class SeedCloudClient {
     if (this.restorationDisabled || this.authenticating || this.signingOut || this.session) return;
     const savedState = await getCloudState();
     if (!savedState.enabled) return;
+    if (savedState.owner) await this.restoreCachedProfile(savedState.owner);
     const origin = await getBoundOrigin();
     if (!origin) return;
     if (origin && origin !== SEED_CLOUD_ORIGIN) {
@@ -105,7 +119,11 @@ export class SeedCloudClient {
           this.controller = new AbortController();
           ++this.generation;
           this.session = { ...cached, refreshToken: oauthToken };
-          this.update({ signedIn: true, owner: cached.owner, username: 'Seed account', server: SEED_CLOUD_ORIGIN, message: 'Checking for changes…' });
+          this.update({
+            signedIn: true, owner: cached.owner,
+            username: this.status.username || 'Seed account', picture: this.status.picture,
+            server: SEED_CLOUD_ORIGIN, message: 'Checking for changes…',
+          });
           void this.sync();
           return;
         }
@@ -167,7 +185,11 @@ export class SeedCloudClient {
       if (!this.active(generation)) { await setCloudEnabled(false); await this.clearCredential(); return; }
       this.session = next;
       if (oauth) sessionStorage.cacheOAuthAccess(oauth, next);
-      this.update({ signedIn: true, owner: next.owner, username: custom ? new URL(origin).host : 'Seed account', message: 'Signed in. Syncing local notes…' });
+      this.update({
+        signedIn: true, owner: next.owner,
+        username: custom ? new URL(origin).host : (this.status.username || 'Seed account'),
+        message: 'Signed in. Syncing local notes…',
+      });
       // Profile latency is independent of notebook size; never block note sync.
       if (!custom) {
         void this.loadProfile().catch(() => undefined);
@@ -176,13 +198,11 @@ export class SeedCloudClient {
       }
     } catch (error) {
       if (!this.active(generation)) return;
-      this.consent = false;
+      if (!isCloudOfflineError(error)) this.consent = false;
       if (error instanceof CloudHttpError && [400, 401, 403].includes(error.status)) await this.clearCredential();
       if (this.generation !== generation) return;
-      this.update({
-        error: error instanceof Error ? error.message : String(error),
-        message: 'Your local notes have not been removed.',
-      });
+      const failure = cloudFailure(error);
+      this.update({ ...failure, message: failure.offline ? failure.message : 'Your local notes have not been removed.' });
     } finally {
       this.authenticating = false;
       if (this.generation === generation) this.update({ busy: false });
@@ -241,16 +261,21 @@ export class SeedCloudClient {
     this.profileRunning = this.readProfile().finally(() => { this.profileRunning = null; });
     return this.profileRunning;
   }
+  private async restoreCachedProfile(owner: string) {
+    const cached = await readCachedProfile(owner).catch(() => null);
+    if (!cached) return;
+    this.update({ username: cached.username ?? 'Seed account', picture: cached.picture });
+  }
+
   private async readProfile() {
     const generation = this.generation;
     const value = await this.authorized('/rest/v1/rpc/pomelo_profile', {});
-    if (!isRecord(value) || (value.username !== null && (typeof value.username !== 'string' || value.username.length > 200))
-      || (value.picture !== null && (typeof value.picture !== 'string' || value.picture.length > 349_550
-        || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value.picture)))) {
-      throw new Error('Invalid Seed profile.');
-    }
+    const profile = parseSeedProfile(value);
     if (!this.active(generation)) return;
-    this.update({ username: typeof value.username === 'string' && value.username ? value.username : 'Seed account', picture: value.picture as string | null });
+    const owner = this.session?.owner;
+    const display = owner ? await storeCachedProfile(owner, profile).catch(() => profile) : profile;
+    if (!this.active(generation)) return;
+    this.update({ username: display.username ?? 'Seed account', picture: display.picture });
     this.profileAt = Date.now();
   }
   sync(): Promise<void> {
@@ -259,7 +284,10 @@ export class SeedCloudClient {
     const generation = this.generation;
     const owner = this.session.owner;
     const allowed = () => this.active(generation);
-    this.update({ busy: true, continuing: false, error: '', message: 'Syncing… Local saves remain available.' });
+    this.update({
+      busy: true, continuing: false, error: '', offline: false,
+      message: this.status.offline ? 'Reconnecting… Local saves remain available.' : 'Syncing… Local saves remain available.',
+    });
     this.running = (async () => {
       // Bound one run so a large notebook cannot monopolize the JS thread.
       let projectSyncAvailable = true;
@@ -506,7 +534,7 @@ export class SeedCloudClient {
           if (!this.custom && Date.now() - this.profileAt > 300_000) await this.loadProfile();
           if (this.again) continue;
           this.pushLimit = 16;
-          if (allowed()) this.update({ lastSyncedAt: new Date().toISOString(), message: this.custom ? 'Synced with your Supabase server.' : 'Synced with Seed Cloud.' });
+          if (allowed()) this.update({ lastSyncedAt: new Date().toISOString(), offline: false, message: this.custom ? 'Synced with your Supabase server.' : 'Synced with Seed Cloud.' });
           // Informational only: fire and forget so a portal outage cannot fail sync.
           if (!this.custom) void this.reportUsage(false).catch(() => undefined);
           return;
@@ -515,10 +543,7 @@ export class SeedCloudClient {
       if (allowed()) this.update({ continuing: true, message: 'Sync is continuing in the next pass. All saved edits are safe locally.' });
     })().catch((error: unknown) => {
       if (!allowed()) return;
-      this.update({
-        error: error instanceof Error ? error.message : String(error),
-        message: 'Local saving is still available.',
-      });
+      this.update(cloudFailure(error));
     }).finally(() => {
       this.running = null;
       if (allowed()) this.update({ busy: false });
@@ -546,6 +571,7 @@ export class SeedCloudClient {
       await removeRefreshToken();
       await removeCustomSession();
       await sessionStorage.removeOAuthRefresh?.();
+      await removeCachedProfile();
     }
     catch {
       this.signingOut = false;

@@ -12,6 +12,8 @@ updates, and GitHub automatically only if Android updates are enabled.
 Sync requires the compatible backend described in `docs/seed-cloud.md`; with the
 upgraded backend it carries notes, notebooks, notebook sections and each note’s
 optional section membership.
+In addition to note content, shared-style note metadata carries checklist
+indentation and, only for deliberately shared notes, text formatting and color.
 In-app updates require an official production-signed build. There are no
 third-party analytics, crash uploaders or remote fonts. After signing in to a
 Seed account, Pomelo reports the connection and aggregate notebook size to Seed
@@ -121,9 +123,10 @@ disclosed before opt-in. Imported images, device preferences, labels and
 per-view display modes are not synced. Bundled image background identifiers sync
 as portable names; imported image files stay on the device. Note, notebook and section deletion state
 (and notebook trash state) sync as tombstones so devices agree; local recoverable
-Trash presentation remains device-local. Supported formatting and indentation
-sync only for notes deliberately shared with collaborators. Permanent deletion
-uses the existing sync tombstone when sync is enabled.
+Trash presentation remains device-local. Checklist indentation syncs for every
+synced checklist note; text formatting and note color sync only for notes
+deliberately shared with collaborators. Permanent deletion uses the existing sync
+tombstone when sync is enabled.
 
 ## Shared notes
 

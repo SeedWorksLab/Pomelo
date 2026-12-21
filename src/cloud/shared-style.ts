@@ -2,6 +2,10 @@ import type { NoteInput, NoteFormats } from '../models/note';
 import { isTextColor } from '../services/text-format';
 
 export interface SharedStyle { formats: NoteFormats; color: string | null; indentation: string[] }
+/** Checklist indentation travels on every synced note; appearance stays shared-only. */
+export function hasSharedAppearance(style: SharedStyle | undefined): style is SharedStyle {
+  return !!style && (style.color !== null || Object.keys(style.formats).length > 0);
+}
 const formatKey = /^(title|body|paragraph:\d{1,6}|item:[A-Za-z0-9._:-]{1,200})$/;
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 export function parseSharedStyle(value: unknown): SharedStyle {

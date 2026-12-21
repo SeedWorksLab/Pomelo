@@ -1,5 +1,6 @@
 import { SeedCloudClient } from '../../src/cloud/client';
-import { cloudRequest, CloudHttpError, CloudResponseLimitError } from '../../src/cloud/transport';
+import { cloudRequest, CloudHttpError, CloudResponseLimitError, isCloudOfflineError } from '../../src/cloud/transport';
+import { readCachedProfile, removeCachedProfile, storeCachedProfile } from '../../src/cloud/profile-cache';
 import { readCustomSession, readRefreshToken, removeRefreshToken, storeCustomSession, storeRefreshToken } from '../../src/cloud/session-storage';
 import { applyRemoteNotebookPage, applyRemotePage, applyRemoteProjectPage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, getPendingNotebookEntities, getPendingProjectEntities, hasPendingNotes, hasPendingNotebookEntities, hasPendingProjectEntities, setCloudEnabled } from '../../src/database/cloud-sync';
 import { prepareSeedUsageReport } from '../../src/cloud/usage';
@@ -14,6 +15,11 @@ jest.mock('../../src/cloud/transport', () => ({
     constructor(code: number, detail = 'HTTP error') { super(detail); this.status = code; }
   },
   CloudResponseLimitError: class extends Error {},
+  CloudOfflineError: class extends Error {},
+  isCloudOfflineError: jest.fn(),
+}));
+jest.mock('../../src/cloud/profile-cache', () => ({
+  readCachedProfile: jest.fn(), storeCachedProfile: jest.fn(), removeCachedProfile: jest.fn(),
 }));
 jest.mock('../../src/cloud/session-storage', () => ({
   readRefreshToken: jest.fn(), removeRefreshToken: jest.fn(), storeRefreshToken: jest.fn(),
@@ -55,6 +61,14 @@ const http = jest.mocked(cloudRequest);
 let client: SeedCloudClient;
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.mocked(isCloudOfflineError).mockImplementation((error: unknown) => {
+    const text = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+    return /\boffline\b|resolve host|host resolution|network request failed|failed to fetch/i.test(text);
+  });
+  jest.mocked(readCachedProfile).mockResolvedValue(null);
+  jest.mocked(storeCachedProfile).mockImplementation(async (_owner, profile) => ({
+    ...profile, picture: profile.picture ? 'file:///seed-profile.png' : null,
+  }));
   jest.useFakeTimers({ now: new Date('2026-11-23T12:00:00.000Z') });
   client = new SeedCloudClient();
   jest.mocked(getCloudState).mockResolvedValue({ owner, cursor: 0, enabled: 1, projectCursor: 0, notebookCursor: 0 });
@@ -95,6 +109,27 @@ it('binds the notebook and securely stores only the refresh credential', async (
   expect(setCloudEnabled).toHaveBeenCalledWith(true);
   expect(client.getSnapshot()).toMatchObject({ signedIn: true, username: 'Citrus', busy: false, error: '' });
 });
+it('stores the profile picture locally and displays the cached URI', async () => {
+  const original = http.getMockImplementation()!;
+  http.mockImplementation((path, ...args) => path.endsWith('pomelo_profile')
+    ? Promise.resolve({ username: 'Citrus', picture: 'data:image/png;base64,iVBORw0KGgo=' })
+    : original(path, ...args));
+  await client.signIn('user@example.test', 'secret', true);
+  expect(storeCachedProfile).toHaveBeenCalledWith(owner, {
+    username: 'Citrus', picture: 'data:image/png;base64,iVBORw0KGgo=',
+  });
+  expect(client.getSnapshot().picture).toBe('file:///seed-profile.png');
+});
+it('keeps the cached profile picture when the profile refresh is offline', async () => {
+  jest.mocked(readCachedProfile).mockResolvedValue({ username: 'Citrus', picture: 'file:///seed-profile.png' });
+  jest.mocked(readRefreshToken).mockResolvedValue('test-refresh');
+  const original = http.getMockImplementation()!;
+  http.mockImplementation((path, ...args) => path.endsWith('pomelo_profile')
+    ? Promise.reject(new Error('failed to resolve host')) : original(path, ...args));
+  await client.restore();
+  expect(client.getSnapshot()).toMatchObject({ username: 'Citrus', picture: 'file:///seed-profile.png', error: '' });
+  expect(storeCachedProfile).not.toHaveBeenCalled();
+});
 it('reports the sign-in connection and aggregate notebook size to Seed Cloud', async () => {
   jest.mocked(prepareSeedUsageReport).mockResolvedValueOnce({
     p_app_slug: 'pomelo', p_record_count: 3, p_byte_count: 512, p_device_name: 'Pomelo (web)',
@@ -107,14 +142,15 @@ it('reports the sign-in connection and aggregate notebook size to Seed Cloud', a
     p_app_slug: 'pomelo', p_record_count: 3, p_byte_count: 512, p_device_name: 'Pomelo (web)',
   });
 });
-it('leaves pending records untouched when push fails', async () => {
+it('treats connection loss as an offline state, not a sync error', async () => {
   jest.mocked(getPendingNotes).mockResolvedValue([pending]);
   const original = http.getMockImplementation()!;
   http.mockImplementation((path, ...args) => path.endsWith('pomelo_sync_push')
-    ? Promise.reject(new Error('offline')) : original(path, ...args));
+    ? Promise.reject(new Error('failed to resolve host node-1')) : original(path, ...args));
   await client.signIn('user@example.test', 'secret', true);
   expect(applyRemotePage).not.toHaveBeenCalled();
-  expect(client.getSnapshot().error).toBe('offline');
+  expect(client.getSnapshot()).toMatchObject({ offline: true, error: '' });
+  expect(client.getSnapshot().message).toMatch(/Offline/);
 });
 
 it('shows the exact error reported by the sync RPC in Account settings', async () => {
@@ -268,6 +304,7 @@ it('prevents late responses from applying after sign-out and disables automatic 
   expect(applyRemotePage).not.toHaveBeenCalled();
   expect(setCloudEnabled).toHaveBeenLastCalledWith(false);
   expect(removeRefreshToken).toHaveBeenCalled();
+  expect(removeCachedProfile).toHaveBeenCalled();
   http.mockClear();
   await client.restore();
   expect(http).not.toHaveBeenCalled();

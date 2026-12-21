@@ -125,13 +125,16 @@ continuing, rather than waiting a full polling interval for a large notebook.
 This is not a measured latency/throughput guarantee; benchmark on real notebooks
 and Android devices before making performance claims.
 
-Synced fields: UUID, title, text, checklist IDs/text/completion/order, note kind,
-pin/archive/deletion state, timestamps, note order, built-in background choice
+Synced fields: UUID, title, text, checklist IDs/text/completion/order and
+indentation, note kind, pin/archive/deletion state, timestamps, note order, built-in background choice
 (including bundled image identifiers `background1`–`background3`) and optional
 `notebookSectionId` membership. Notebooks sync their UUID, name,
 one-level parent UUID, position, archived/trashed/deleted state and timestamps.
 Sections sync their UUID, notebook UUID, name, `#RRGGBB` color, position,
-deletion state and timestamps. Imported images stay local; filesystem/blob URIs
+deletion state and timestamps. Servers must accept the optional `sharedStyle`
+field on every note (`20261221100000_pomelo_shared_style_all_notes.sql` in the
+central Supabase repo) so checklist indentation reaches devices that never
+shared the note. Imported images stay local; filesystem/blob URIs
 are never sent. A local image is not erased merely because the remote portable
 background is `default`. Theme, preview preferences and per-view display modes
 stay device-local.

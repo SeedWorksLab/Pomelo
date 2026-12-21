@@ -17,10 +17,13 @@ it('moves a parent and its children together and only reorders children among si
   expect(moveChecklistGroup(items, 'a1', 'b1')).toBe(items);
 });
 
-it('indents one level, outdents without taking unrelated siblings, and does not split a group on Enter', () => {
+it('indents one level, outdents in place and keeps following indented siblings under the outdented item, and does not split a group on Enter', () => {
   expect(changeIndent(items, 'a', true)).toBe(items);
   expect(changeIndent(items, 'c', true).at(-1)?.indented).toBe(true);
-  expect(ids(changeIndent(items, 'a1', false))).toEqual(['a', 'a2', 'a1', 'b', 'b1', 'c']);
+  const outdented = changeIndent(items, 'a1', false);
+  expect(ids(outdented)).toEqual(['a', 'a1', 'a2', 'b', 'b1', 'c']);
+  expect(outdented.find((row) => row.id === 'a1')?.indented).toBe(false);
+  expect(outdented.find((row) => row.id === 'a2')?.indented).toBe(true);
   expect(ids(insertItemAfter(items, 'a', 'new'))).toEqual(['a', 'new', 'a1', 'a2', 'b', 'b1', 'c']);
   expect(ids(insertItemAfter(items, 'c', 'new'))).toEqual(['a', 'a1', 'a2', 'b', 'b1', 'c', 'new']);
 });
@@ -29,7 +32,21 @@ it('lets one parent hold any number of sub items', () => {
   const grouped = changeIndent(changeIndent(items, 'b', true), 'c', true);
   expect(ids(grouped)).toEqual(ids(items));
   expect(grouped.filter((row) => row.indented).map((row) => row.id)).toEqual(['a1', 'a2', 'b', 'b1', 'c']);
-  expect(ids(changeIndent(grouped, 'b', false))).toEqual(['a', 'a1', 'a2', 'b1', 'c', 'b']);
+  const outdented = changeIndent(grouped, 'b', false);
+  expect(ids(outdented)).toEqual(['a', 'a1', 'a2', 'b', 'b1', 'c']);
+  expect(outdented.find((row) => row.id === 'b')?.indented).toBe(false);
+  expect(outdented.filter((row) => row.indented).map((row) => row.id)).toEqual(['a1', 'a2', 'b1', 'c']);
+});
+
+it('indents an outdented item together with its indented children under the previous top-level parent', () => {
+  const base = [
+    { id: '1', text: 'One', done: false },
+    { id: '2', text: 'Two', done: false },
+    { id: '3', text: 'Three', done: false, indented: true },
+    { id: '4', text: 'Four', done: false, indented: true },
+  ];
+  const indented = changeIndent(base, '2', true);
+  expect(indented.map((row) => [row.id, !!row.indented])).toEqual([['1', false], ['2', true], ['3', true], ['4', true]]);
 });
 
 it('checks a group together and promotes a child if its parent is removed', () => {
@@ -39,4 +56,14 @@ it('checks a group together and promotes a child if its parent is removed', () =
   expect(removeChecklistItem(items, 'a')[0]).toMatchObject({ id: 'a1', indented: false });
   const mixed = setGroupDone(completed, 'a1', false);
   expect(deleteCompleted(mixed)[0]).toMatchObject({ id: 'a1', indented: false });
+});
+
+it('moves a checked child to done even when its parent is still active', () => {
+  const mixed = [
+    { id: 'a', text: 'Parent', done: false },
+    { id: 'a1', text: 'Child done', done: true, indented: true },
+    { id: 'a2', text: 'Child open', done: false, indented: true },
+  ];
+  expect(ids(splitChecklist(mixed).active)).toEqual(['a', 'a2']);
+  expect(ids(splitChecklist(mixed).done)).toEqual(['a1']);
 });

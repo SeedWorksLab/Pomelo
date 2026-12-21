@@ -483,4 +483,12 @@ export const MIGRATIONS = [
       WHERE uuid IN (SELECT uuid FROM notes WHERE trashed_at IS NOT NULL AND deleted_at IS NULL);
     `,
   },
+  {
+    id: 16,
+    description: 'Re-pull clean notes once to restore dropped project and notebook references',
+    sql: `
+      UPDATE cloud_state SET cursor = 0;
+      UPDATE note_sync SET remote_revision = 0 WHERE version = synced_version;
+    `,
+  },
 ] as const;

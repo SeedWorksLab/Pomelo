@@ -7,6 +7,16 @@ export class CloudHttpError extends Error {
 export class CloudResponseLimitError extends Error {
   constructor() { super('Cloud response exceeds limit.'); }
 }
+export class CloudOfflineError extends Error {
+  constructor() { super('No network connection. Local notes are safe.'); }
+}
+
+/** Wraps host/DNS/connection failures so raw resolver text never reaches the UI. */
+export function isCloudOfflineError(error: unknown): boolean {
+  if (error instanceof CloudOfflineError) return true;
+  const text = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  return /\boffline\b|resolve host|host resolution|could not resolve|no address associated with hostname|temporary failure in name resolution|unknown host|getaddrinfo|enotfound|eai_again|network request failed|fetch failed|failed to fetch|connection (?:failed|refused|reset)/i.test(text);
+}
 
 /** Only the server's `message` is reused; details/hints can echo payloads or SQL. */
 function errorDetail(text: string): string | undefined {
@@ -44,6 +54,15 @@ async function readBounded(response: Awaited<ReturnType<typeof expoFetch>>, limi
 }
 export const cloudConfigured = () => /^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(process.env.EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY ?? '');
 
+async function readResponse(response: Awaited<ReturnType<typeof expoFetch>>, limit: number, controller: AbortController): Promise<string> {
+  try { return await readBounded(response, limit, controller); }
+  catch (error) {
+    if (error instanceof CloudResponseLimitError) throw error;
+    if (isCloudOfflineError(error)) throw new CloudOfflineError();
+    throw error;
+  }
+}
+
 /** This is the only sync HTTP transport. Credentials never enter URLs or error text. */
 export async function cloudRequest(
   path: string, body: unknown, token: string | null, signal: AbortSignal, consent: boolean, custom?: CustomCloud, oauth = false,
@@ -60,32 +79,40 @@ export async function cloudRequest(
     const form = body instanceof URLSearchParams;
     const user = path === '/auth/v1/user';
     const profile = path === '/rest/v1/rpc/seed_report_app_usage' ? 'public' : 'pomelo';
-    const response = await expoFetch(url, {
-      method: user ? 'GET' : 'POST', redirect: 'error', credentials: 'omit',
-      signal: controller.signal,
-      headers: {
-        apikey: custom?.publishableKey ?? process.env.EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY!,
-        'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json',
-        'Cache-Control': 'no-store',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(path.startsWith('/rest/') ? { 'Content-Profile': profile, 'Accept-Profile': profile } : {}),
-      },
-      body: user ? undefined : form ? body.toString() : JSON.stringify(body),
-    });
+    let response: Awaited<ReturnType<typeof expoFetch>>;
+    try {
+      response = await expoFetch(url, {
+        method: user ? 'GET' : 'POST', redirect: 'error', credentials: 'omit',
+        signal: controller.signal,
+        headers: {
+          apikey: custom?.publishableKey ?? process.env.EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY!,
+          'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json',
+          'Cache-Control': 'no-store',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(path.startsWith('/rest/') ? { 'Content-Profile': profile, 'Accept-Profile': profile } : {}),
+        },
+        body: user ? undefined : form ? body.toString() : JSON.stringify(body),
+      });
+    } catch (error) {
+      if (signal.aborted) throw new Error('Cloud access stopped.');
+      if (isCloudOfflineError(error)) throw new CloudOfflineError();
+      throw error;
+    }
     // Read bounded error bodies too, so Account settings can show the server's
     // exact message (for example, a rejected note revision) without rewordings.
     if (!response.ok) {
       let detail: string | undefined;
-      try { detail = errorDetail(await readBounded(response, 4096, controller)); }
+      try { detail = errorDetail(await readResponse(response, 4096, controller)); }
       catch {
         if (signal.aborted) throw new Error('Cloud access stopped.');
         // Keep the bounded status-only error if the body is malformed or oversized.
       }
+      if (detail && isCloudOfflineError(detail)) throw new CloudOfflineError();
       throw new CloudHttpError(response.status, detail);
     }
     if (response.redirected || (response.url && response.url !== url)) throw new Error('Cloud redirect rejected.');
     if (response.status === 204) return null;
-    const text = await readBounded(response, 2_000_000, controller);
+    const text = await readResponse(response, 2_000_000, controller);
     return text ? JSON.parse(text) as unknown : null;
   } finally {
     controller.abort();

@@ -36,7 +36,7 @@ import {
   archiveNotebook, createSection, DEFAULT_SECTION_COLOR, deleteSection, getNotebook,
   getSections, renameNotebook, trashNotebook, updateSection,
 } from '../database/notebooks';
-import { getNotes, moveNote } from '../database/notes';
+import { getNotes, moveNote, setNotesFlag, setNotesTrashed } from '../database/notes';
 import { onNotesChanged } from '../services/note-events';
 import { planNoteMove } from '../services/note-order';
 import { getNoteGridLayout } from '../services/note-grid';
@@ -89,8 +89,11 @@ export function NotebookView({ notebookId, search, displayMode, onClose, onChang
   const [gridWidth, setGridWidth] = useState(0);
   const moving = useRef(false);
   const reducedMotion = useReducedMotion();
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  useEffect(() => { setSelectedIds([]); }, [notebookId]);
+  useEffect(() => { setSelectedIds([]); }, [sectionId, search]);
 
   useEffect(() => {
     let live = true;
@@ -128,8 +131,10 @@ export function NotebookView({ notebookId, search, displayMode, onClose, onChang
   const sectionNotes = notes && notes.sectionId === section?.id ? notes.rows : EMPTY_NOTES;
   const { gridRef, register, hover, layoutChanged, cancel, release, preview, dragging, dragId } = useNoteDropPreview(sectionNotes);
   const grid = getNoteGridLayout(gridWidth, theme.spacing[2], theme.spacing[1], displayMode);
-  const cardDisplay = useMemo(() => ({ width: grid.cardWidth, preview, reducedMotion, displayMode }),
-    [grid.cardWidth, preview, reducedMotion, displayMode]);
+  const selectionMode = selectedIds.length > 0;
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const cardDisplay = useMemo(() => ({ width: grid.cardWidth, preview, reducedMotion, displayMode, selectionMode, selectedIds }),
+    [grid.cardWidth, preview, reducedMotion, displayMode, selectionMode, selectedIds]);
   const displayNotes = preview && dragId ? planNoteMove(sectionNotes, dragId, preview.direction)?.notes ?? sectionNotes : sectionNotes;
 
   const guard = useCallback((work: Promise<unknown>) => {
@@ -171,6 +176,26 @@ export function NotebookView({ notebookId, search, displayMode, onClose, onChang
   const animateHover = useCallback((uuid: string, x: number, y: number) => {
     hover(uuid, x, y, !reducedMotion);
   }, [hover, reducedMotion]);
+
+  const toggleSelect = useCallback((uuid: string) => {
+    setSelectedIds((prev) => prev.includes(uuid) ? prev.filter((id) => id !== uuid) : [...prev, uuid]);
+  }, []);
+  const clearSelection = useCallback(() => setSelectedIds([]), []);
+  const bulkPin = useCallback(async () => {
+    if (!selectedIds.length) return;
+    try { await setNotesFlag(selectedIds, 'pinned', true); clearSelection(); refresh(); }
+    catch { setError('Could not update the notes. Please try again.'); }
+  }, [selectedIds, clearSelection, refresh]);
+  const bulkArchive = useCallback(async () => {
+    if (!selectedIds.length) return;
+    try { await setNotesFlag(selectedIds, 'archived', true); clearSelection(); refresh(); }
+    catch { setError('Could not update the notes. Please try again.'); }
+  }, [selectedIds, clearSelection, refresh]);
+  const bulkTrash = useCallback(async () => {
+    if (!selectedIds.length) return;
+    try { await setNotesTrashed(selectedIds, true); clearSelection(); refresh(); }
+    catch { setError('Could not update trash. Try again.'); }
+  }, [selectedIds, clearSelection, refresh]);
 
   const addSection = async (notebook: Notebook) => {
     const name = newSection.trim();
@@ -258,7 +283,13 @@ export function NotebookView({ notebookId, search, displayMode, onClose, onChang
             onPress={() => void setArchived(notebook, false)}>Unarchive</Button>
         </Card.Content>
       </Card>}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.spacing[1] }}>
+      {selectionMode ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.spacing[1], backgroundColor: theme.colors.secondaryContainer, borderRadius: theme.radii.medium, paddingHorizontal: theme.spacing[1] }}>
+        <IconButton icon="close" accessibilityLabel="Clear selection" onPress={clearSelection} />
+        <Text variant="titleMedium" style={{ flex: 1 }}>{selectedIds.length} selected</Text>
+        <IconButton icon="pin-outline" accessibilityLabel="Pin selected notes" onPress={() => void bulkPin()} />
+        <IconButton icon="archive-outline" accessibilityLabel="Archive selected notes" onPress={() => void bulkArchive()} />
+        <IconButton icon="delete-outline" accessibilityLabel="Move selected notes to trash" onPress={() => void bulkTrash()} />
+      </View> : <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.spacing[1] }}>
         <Text variant="titleLarge" numberOfLines={1} style={{ flex: 1 }}>{notebook.name || 'Untitled notebook'}</Text>
         <Menu visible={menu} onDismiss={() => setMenu(false)}
           anchor={<IconButton icon="dots-vertical" accessibilityLabel="Notebook options" onPress={() => setMenu(true)} />}>
@@ -272,7 +303,7 @@ export function NotebookView({ notebookId, search, displayMode, onClose, onChang
             confirmAction('Move notebook to trash?', 'You can restore this notebook from Trash for 30 days.', 'Move to trash', () => { void removeNotebook(notebook); });
           }} />
         </Menu>
-      </View>
+      </View>}
       <Card mode="outlined" onPress={() => setSectionMenu(true)}
         accessibilityLabel={section ? `${section.name}, section ${sectionIndex + 1} of ${sections.length}. Open sections` : 'Add a section'}>
         <Card.Title
@@ -314,7 +345,8 @@ export function NotebookView({ notebookId, search, displayMode, onClose, onChang
           renderItem={({ item }) => <NoteCard note={item} width={grid.cardWidth} displayMode={displayMode} onOpen={openNote}
             onFlag={ignoreFlag} onMove={reorder} onDrop={dropNote} onHover={animateHover} onCancel={cancel}
             onRegister={register} reducedMotion={reducedMotion} canMove onTrash={ignoreTrash}
-            insertAt={preview?.target === item.uuid ? (preview.after ? 'bottom' : 'top') : undefined} />}
+            insertAt={preview?.target === item.uuid ? (preview.after ? 'bottom' : 'top') : undefined}
+            selected={selectedSet.has(item.uuid)} selectionMode={selectionMode} onSelectToggle={toggleSelect} />}
           ListEmptyComponent={<Text variant="bodyLarge" style={{ padding: theme.spacing[4], color: theme.colors.onSurfaceVariant }}>
             {search ? 'No matching notes.' : `No notes in ${section.name} yet. Add one below.`}
           </Text>}

@@ -265,9 +265,36 @@ export async function setNoteWorkspace(uuid: string, workspace: 'personal' | 'wo
 
 export async function moveNoteToPhase(uuid: string, projectPhaseId: string, db?: SQLiteDatabase): Promise<void> {
   if (!db) return localWrite((database) => moveNoteToPhase(uuid, projectPhaseId, database));
-  const result = await db.runAsync('UPDATE notes SET project_phase_id = ?, workspace = "work", updated_at = ? WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL',
-    projectPhaseId, new Date().toISOString(), uuid);
-  if (result.changes !== 1) throw new Error('The note no longer exists.');
+  const note = await db.getFirstAsync<{ uuid: string }>('SELECT uuid FROM notes WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL', uuid);
+  if (!note) throw new Error('The note no longer exists.');
+  const phase = await db.getFirstAsync<{ id: string }>('SELECT id FROM project_phases WHERE id = ? AND deleted_at IS NULL', projectPhaseId);
+  if (!phase) throw new Error('That project phase no longer exists.');
+  await db.runAsync(
+    'UPDATE notes SET project_phase_id = ?, notebook_section_id = NULL, workspace = "work", updated_at = ? WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL',
+    projectPhaseId, new Date().toISOString(), uuid,
+  );
+}
+
+export async function moveNoteToSection(uuid: string, notebookSectionId: string, db?: SQLiteDatabase): Promise<void> {
+  if (!db) return localWrite((database) => moveNoteToSection(uuid, notebookSectionId, database));
+  const note = await db.getFirstAsync<{ uuid: string }>('SELECT uuid FROM notes WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL', uuid);
+  if (!note) throw new Error('The note no longer exists.');
+  const section = await db.getFirstAsync<{ id: string }>('SELECT id FROM notebook_sections WHERE id = ? AND deleted_at IS NULL', notebookSectionId);
+  if (!section) throw new Error('That notebook section no longer exists.');
+  await db.runAsync(
+    'UPDATE notes SET notebook_section_id = ?, project_phase_id = NULL, project_default = 0, updated_at = ? WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL',
+    notebookSectionId, new Date().toISOString(), uuid,
+  );
+}
+
+export async function moveNoteToMain(uuid: string, workspace: 'personal' | 'work', db?: SQLiteDatabase): Promise<void> {
+  if (!db) return localWrite((database) => moveNoteToMain(uuid, workspace, database));
+  const note = await db.getFirstAsync<{ uuid: string }>('SELECT uuid FROM notes WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL', uuid);
+  if (!note) throw new Error('The note no longer exists.');
+  await db.runAsync(
+    'UPDATE notes SET project_phase_id = NULL, project_default = 0, notebook_section_id = NULL, workspace = ?, updated_at = ? WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL',
+    workspace, new Date().toISOString(), uuid,
+  );
 }
 
 const eraseTrash = `UPDATE notes SET title = '', body = '', items_json = '[]', background = 'default',
@@ -297,4 +324,45 @@ export async function setNoteFlag(
     value ? 1 : 0, new Date().toISOString(), uuid,
   );
   if (result.changes !== 1) throw new Error('The note no longer exists.');
+}
+
+function uniqueIds(uuids: string[]): string[] {
+  return [...new Set(uuids.filter(Boolean))];
+}
+
+export async function setNotesFlag(
+  uuids: string[], flag: 'pinned' | 'archived', value: boolean, db?: SQLiteDatabase,
+): Promise<void> {
+  const ids = uniqueIds(uuids);
+  if (ids.length === 0) return;
+  if (!db) return localWrite((database) => setNotesFlag(ids, flag, value, database));
+  const column = flag === 'pinned' ? 'pinned' : 'archived';
+  const placeholders = ids.map(() => '?').join(', ');
+  const result = await db.runAsync(
+    `UPDATE notes SET ${column} = ?, updated_at = ? WHERE deleted_at IS NULL AND uuid IN (${placeholders})`,
+    value ? 1 : 0, new Date().toISOString(), ...ids,
+  );
+  if (result.changes < 1) throw new Error('The notes no longer exist.');
+}
+
+export async function setNotesTrashed(uuids: string[], trashed: boolean, db?: SQLiteDatabase): Promise<void> {
+  const ids = uniqueIds(uuids);
+  if (ids.length === 0) return;
+  if (!db) return localWrite((database) => setNotesTrashed(ids, trashed, database));
+  const now = new Date().toISOString();
+  const placeholders = ids.map(() => '?').join(', ');
+  const result = await db.runAsync(
+    `UPDATE notes SET trashed_at = ?, updated_at = ? WHERE deleted_at IS NULL AND uuid IN (${placeholders})`,
+    trashed ? now : null, now, ...ids,
+  );
+  if (result.changes < 1) throw new Error('The notes no longer exist.');
+}
+
+export async function eraseTrashedNotes(uuids: string[], db?: SQLiteDatabase): Promise<void> {
+  const ids = uniqueIds(uuids);
+  if (ids.length === 0) return;
+  if (!db) return localWrite((database) => eraseTrashedNotes(ids, database));
+  const now = new Date().toISOString();
+  const placeholders = ids.map(() => '?').join(', ');
+  await db.runAsync(`${eraseTrash} AND uuid IN (${placeholders})`, now, now, ...ids);
 }

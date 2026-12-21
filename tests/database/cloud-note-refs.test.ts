@@ -52,7 +52,10 @@ it('keeps a remote note whose notebook section is not on this device', async () 
   const row = sqlite.prepare('SELECT title, body, notebook_section_id FROM notes WHERE uuid = ?').get(uuid) as {
     title: string; body: string; notebook_section_id: string | null;
   };
-  expect(row).toEqual({ title: 'Remote', body: 'Drawing notes', notebook_section_id: null });
+  expect(row).toEqual({ title: 'Remote', body: 'Drawing notes', notebook_section_id: section });
+  expect(sqlite.prepare('SELECT deleted_at FROM notebook_sections WHERE id = ?').get(section)).toMatchObject({
+    deleted_at: expect.any(String),
+  });
   const sync = sqlite.prepare('SELECT synced_version FROM note_sync WHERE uuid = ?').get(uuid) as { synced_version: number };
   expect(sync.synced_version).toBe(1);
 });
@@ -66,7 +69,10 @@ it('keeps a remote note whose project phase is not on this device', async () => 
   }])).resolves.toBe(true);
 
   const row = sqlite.prepare('SELECT project_phase_id FROM notes WHERE uuid = ?').get(uuid) as { project_phase_id: string | null };
-  expect(row.project_phase_id).toBeNull();
+  expect(row.project_phase_id).toBe(phase);
+  expect(sqlite.prepare('SELECT deleted_at FROM project_phases WHERE id = ?').get(phase)).toMatchObject({
+    deleted_at: expect.any(String),
+  });
   const sync = sqlite.prepare('SELECT synced_version FROM note_sync WHERE uuid = ?').get(uuid) as { synced_version: number };
   expect(sync.synced_version).toBe(1);
 });

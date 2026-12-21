@@ -18,7 +18,8 @@ export function CloudProvider({ children }: PropsWithChildren) {
         if (!hostedWeb()) await client.restore().catch(() => undefined);
       }
       else await client.sync();
-      failures = client.getSnapshot().error ? Math.min(failures + 1, 5) : 0;
+      const status = client.getSnapshot();
+      failures = status.error || status.offline ? Math.min(failures + 1, 5) : 0;
     };
     const schedule = () => {
       if (!active) return;

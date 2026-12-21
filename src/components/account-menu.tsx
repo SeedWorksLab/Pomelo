@@ -15,7 +15,7 @@ export function AccountMenu() {
   const cloud = useCloud();
   const theme = useAppTheme();
   const { t } = useLanguage();
-  const status = cloud.error ? 'syncError' : cloud.busy || !cloud.lastSyncedAt ? 'syncing' : 'synced';
+  const status = cloud.offline ? 'offline' : cloud.error ? 'syncError' : cloud.busy || !cloud.lastSyncedAt ? 'syncing' : 'synced';
   return <Menu visible={open} onDismiss={() => setOpen(false)} anchor={
     <Pressable onPress={() => setOpen(true)} accessibilityRole="button"
       accessibilityLabel={`${t('account')}${cloud.signedIn ? `: ${t(status)}` : ''}`}
@@ -25,9 +25,12 @@ export function AccountMenu() {
         cloud.signedIn ? <Avatar.Icon size={36} icon="account" /> :
           <Image source={require('../../assets/pomelo-logo.jpg')} style={{ width: 36, height: 36, borderRadius: theme.radii.medium }} />}
       {cloud.signedIn && <View style={[styles.badge, { borderColor: theme.colors.surface, backgroundColor: theme.colors.surface }]}>
-        <Icon size={16} color={status === 'syncing' ? syncBlue[theme.dark ? 'dark' : 'light'] :
-          theme.colors[status === 'syncError' ? 'error' : 'primary']}
-          source={status === 'syncError' ? 'close-circle' : status === 'syncing' ? 'sync-circle' : 'check-circle'} />
+        <Icon size={16}
+          color={status === 'offline' ? theme.colors.onSurfaceVariant : status === 'syncing'
+            ? syncBlue[theme.dark ? 'dark' : 'light']
+            : theme.colors[status === 'syncError' ? 'error' : 'primary']}
+          source={status === 'offline' ? 'wifi-off' : status === 'syncError'
+            ? 'close-circle' : status === 'syncing' ? 'sync-circle' : 'check-circle'} />
       </View>}
     </Pressable>}>
     {cloud.signedIn ? <>

@@ -3,7 +3,7 @@ import { Keyboard, Platform, View } from 'react-native';
 import { Button, Checkbox, SegmentedButtons, Text } from 'react-native-paper';
 import { AutoDismissTextInput } from './auto-dismiss-text-input';
 import { useCloud } from '../cloud/provider';
-import { cloudConfigured } from '../cloud/transport';
+import { cloudConfigured, isCloudOfflineError } from '../cloud/transport';
 import { useAppTheme } from '../theme';
 import { parseCustomCloud, SEED_CLOUD_ORIGIN, type CustomCloud } from '../cloud/network-policy';
 import { getBoundOrigin } from '../database/cloud-sync';
@@ -36,6 +36,10 @@ export function CloudSettings() {
     try { custom = parseCustomCloud(origin, publishableKey); } catch { /* Show requirements before consent. */ }
   }
   const host = provider === 'custom' ? custom?.origin : SEED_CLOUD_ORIGIN;
+  const showFailure = (failure: unknown) => {
+    // Connectivity is shown by the cached account badge and the offline notice, not as a form error.
+    if (!isCloudOfflineError(failure)) setError(failure instanceof Error ? failure.message : String(failure));
+  };
   const signIn = async () => {
     setError('');
     const secret = password;
@@ -45,7 +49,7 @@ export function CloudSettings() {
       const selected = provider === 'custom' ? parseCustomCloud(origin, publishableKey) : undefined;
       await cloud.client.signIn(email, secret, consent, selected);
     }
-    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    catch (failure) { showFailure(failure); }
   };
   return <View style={{ gap: theme.spacing[3] }}>
     <Text variant="titleMedium">Note sync</Text>
@@ -62,7 +66,7 @@ export function CloudSettings() {
       {provider === 'seed' && oauthClientId() && <Button mode="contained" disabled={!consent || cloud.busy || loading}
         onPress={async () => {
           try { const fields = await beginSeedLogin(); if (fields) await cloud.client.signInWithSeed(fields); }
-          catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+          catch (failure) { showFailure(failure); }
         }}>{t('signIn')}</Button>}
       <SegmentedButtons value={provider} onValueChange={(value) => {
         setProvider(value); setEmail(''); setPassword(''); setConsent(false); setError('');
@@ -99,9 +103,10 @@ export function CloudSettings() {
       {!cloud.busy && cloud.error && <Button onPress={() => void cloud.client.signOut()}>Clear saved sign-in</Button>}
     </>}
     {Platform.OS === 'web' && !hostedWeb() && <Text>Browser sessions are memory-only. Sign in again after reloading.</Text>}
-    {cloud.error ? <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.error }}>Sync error: {cloud.error}</Text> : null}
+    {cloud.error ? <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.error }}>Sync error: {cloud.error}</Text>
+      : cloud.offline ? <Text accessibilityLiveRegion="polite">{t('offlineLocal')}</Text> : null}
     <Text accessibilityLiveRegion="polite" style={{ color: error ? theme.colors.error : theme.colors.onSurface }}>
-      {error || cloud.message}
+      {error || (cloud.offline ? '' : cloud.message)}
     </Text>
   </View>;
 }

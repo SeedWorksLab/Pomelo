@@ -13,6 +13,15 @@ it('shares supported styling but never includes local file or label information'
   expect(JSON.stringify(payload)).not.toContain('private');
   expect(buildSharedStyle({ background: '#aabbcc' }).color).toBe('#aabbcc');
 });
+it('round-trips checklist indentation without carrying local appearance', () => {
+  const style = buildSharedStyle({ items: [
+    { id: 'a', text: 'Milk', done: false },
+    { id: 'b', text: 'Tea', done: false, indented: true },
+  ] });
+  expect(style).toEqual({ formats: {}, color: null, indentation: ['b'] });
+  expect(parseSharedStyle(JSON.parse(JSON.stringify(style)))).toEqual(style);
+});
+
 it('rejects arbitrary style keys, external backgrounds and unrecognized member roles', () => {
   expect(() => parseSharedStyle({ color: 'https://example.test/a', indentation: [], formats: {} })).toThrow();
   expect(() => parseSharedStyle({ color: null, indentation: [], formats: { unexpected: { bold: true } } })).toThrow();

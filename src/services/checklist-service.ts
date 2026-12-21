@@ -64,6 +64,7 @@ export function splitChecklist(items: ChecklistItem[]) {
   let target = active;
   for (const [index, item] of items.entries()) {
     if (!item.indented || index === 0) target = item.done ? done : active;
+    else if (item.done !== (target === done)) target = item.done ? done : active;
     target.push(item);
   }
   return { active, done };
@@ -76,12 +77,11 @@ export function changeIndent(items: ChecklistItem[], id: string, indented: boole
     if (index === 0 || parentIndex(items, index - 1) < 0) return items;
     const parent = items[parentIndex(items, index - 1)];
     if (parent.done !== items[index].done) return items;
-    return updateItem(items, id, { indented: true });
+    const end = checklistGroupEnd(items, index);
+    return items.map((item, i) => i >= index && i < end ? { ...item, indented: true } : item);
   }
   const next = [...items];
-  const end = checklistGroupEnd(items, index);
-  next.splice(index, 1);
-  next.splice(end - 1, 0, { ...items[index], indented: false });
+  next[index] = { ...items[index], indented: false };
   return next;
 }
 

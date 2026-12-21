@@ -114,3 +114,25 @@ it('queues existing trashed notes for the first trash-state sync', async () => {
     expect(sqlite.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: MIGRATIONS.length });
   } finally { sqlite.close(); }
 });
+
+it('forces one note re-pull without disturbing pending local edits', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    applyUntil(sqlite, 15);
+    sqlite.exec(`INSERT INTO notes(uuid, title, body, created_at, updated_at) VALUES
+      ('clean', 'Clean', '', '2026-01-01', '2026-01-01'),
+      ('dirty', 'Dirty', '', '2026-01-01', '2026-01-01')`);
+    sqlite.prepare('UPDATE cloud_state SET cursor = ? WHERE id = 1').run(42);
+    sqlite.prepare('UPDATE note_sync SET remote_revision = ?, synced_version = version WHERE uuid = ?').run(7, 'clean');
+    sqlite.prepare('UPDATE note_sync SET remote_revision = ?, version = 3, synced_version = 2 WHERE uuid = ?').run(9, 'dirty');
+
+    await applyMigrations(adapter(sqlite), 15);
+
+    expect(sqlite.prepare('SELECT cursor FROM cloud_state WHERE id = 1').get()).toEqual({ cursor: 0 });
+    expect(sqlite.prepare('SELECT remote_revision FROM note_sync WHERE uuid = ?').get('clean'))
+      .toEqual({ remote_revision: 0 });
+    expect(sqlite.prepare('SELECT remote_revision FROM note_sync WHERE uuid = ?').get('dirty'))
+      .toEqual({ remote_revision: 9 });
+    expect(sqlite.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: MIGRATIONS.length });
+  } finally { sqlite.close(); }
+});

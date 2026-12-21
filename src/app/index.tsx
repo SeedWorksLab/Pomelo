@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Keyboard, LayoutAnimation, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Animated, AppState, Keyboard, LayoutAnimation, Platform, Pressable, StyleSheet, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router, useNavigation } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -13,7 +13,7 @@ import { NotebookView } from '../components/notebook-view';
 import { NavigationDrawer, type NoteSection } from '../components/navigation-drawer';
 import { useNoteDropPreview } from '../components/use-note-drop-preview';
 import { useReducedMotion } from '../components/use-reduced-motion';
-import { eraseTrashedNote, getNotes, moveNote, purgeExpiredTrash, setNoteFlag, setNoteTrashed } from '../database/notes';
+import { eraseTrashedNote, eraseTrashedNotes, getNotes, moveNote, purgeExpiredTrash, setNoteFlag, setNotesFlag, setNotesTrashed, setNoteTrashed } from '../database/notes';
 import { createLabel, getLabels } from '../database/labels';
 import { applyProjectDrop, archiveProject, createProject, eraseProject, getArchivedProjects, getProjects, getTrashedProjects, trashProject } from '../database/projects';
 import { applyNotebookDrop, archiveNotebook, createNotebook, eraseNotebook, getArchivedNotebooks, getNotebooks, getTrashedNotebooks, trashNotebook } from '../database/notebooks';
@@ -32,11 +32,13 @@ import { AccountMenu } from '../components/account-menu';
 import { useLanguage } from '../theme/language';
 import { hostedWeb } from '../cloud/seed-login';
 import { usePreferences } from '../theme/preferences';
+import { drawerProgressFromDrag, shouldClaimDrawerSwipe, shouldSettleDrawerOpen } from '../services/drawer-swipe';
 
 export default function NotesScreen() {
   const theme = useAppTheme();
   const { t } = useLanguage();
   const navigation = useNavigation();
+  const reducedMotion = useReducedMotion();
 
   const { width } = useWindowDimensions();
   const overlayDrawer = Platform.OS === 'android' && width < 600;
@@ -46,6 +48,95 @@ export default function NotesScreen() {
   const { preferences, displayModes, updateDisplayMode } = usePreferences();
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState(false);
+  const drawerWidthPx = Math.min(320, width * 0.8);
+  const [drawerProgress] = useState(() => new Animated.Value(0));
+  const menuRef = useRef(menu);
+  useEffect(() => { menuRef.current = menu; }, [menu]);
+  const drawerDragRef = useRef({ active: false, start: 0 });
+  const drawerProgressValue = useRef(0);
+  useEffect(() => {
+    const id = drawerProgress.addListener(({ value }) => { drawerProgressValue.current = value; });
+    return () => drawerProgress.removeListener(id);
+  }, [drawerProgress]);
+
+  const animateDrawer = useCallback((open: boolean, velocity = 0) => {
+    menuRef.current = open;
+    setMenu(open);
+    if (reducedMotion) {
+      drawerProgress.setValue(open ? drawerWidthPx : 0);
+      return;
+    }
+    Animated.spring(drawerProgress, {
+      toValue: open ? drawerWidthPx : 0,
+      useNativeDriver: false,
+      velocity,
+      bounciness: 0,
+      speed: 20,
+      overshootClamping: true,
+    }).start(({ finished }) => { if (finished && !open) setMenu(false); });
+  }, [drawerProgress, drawerWidthPx, reducedMotion]);
+
+  // Keep progress in sync when drawer width changes (e.g. rotation) while not dragging.
+  useEffect(() => {
+    if (drawerDragRef.current.active) return;
+    drawerProgress.stopAnimation();
+    drawerProgress.setValue(menuRef.current ? drawerWidthPx : 0);
+  }, [drawerWidthPx, drawerProgress]);
+
+  // Android edge swipe uses the View responder directly: children still get first refusal.
+  const edgeStartRef = useRef<{ x: number; y: number; lastX: number; lastTime: number } | null>(null);
+  const startEdgeSwipe = useCallback((event: GestureResponderEvent) => {
+    if (Platform.OS !== 'android') return false;
+    const { pageX, pageY, timestamp } = event.nativeEvent;
+    edgeStartRef.current = { x: pageX, y: pageY, lastX: pageX, lastTime: timestamp };
+    return false;
+  }, []);
+  const claimEdgeSwipe = useCallback((event: GestureResponderEvent) => {
+    const start = edgeStartRef.current;
+    if (Platform.OS !== 'android' || !start) return false;
+    const dx = event.nativeEvent.pageX - start.x;
+    const dy = event.nativeEvent.pageY - start.y;
+    if (!shouldClaimDrawerSwipe(menuRef.current, dx, dy)) return false;
+    // Mount immediately so the sidebar follows the finger during the opening drag.
+    if (!menuRef.current && dx > 0) { menuRef.current = true; setMenu(true); }
+    return true;
+  }, []);
+  const moveEdgeSwipe = useCallback((event: GestureResponderEvent) => {
+    const start = edgeStartRef.current;
+    if (!start) return;
+    const dx = event.nativeEvent.pageX - start.x;
+    drawerProgress.setValue(drawerProgressFromDrag(drawerDragRef.current.start, dx, drawerWidthPx));
+    start.lastX = event.nativeEvent.pageX;
+    start.lastTime = event.nativeEvent.timestamp;
+  }, [drawerProgress, drawerWidthPx]);
+  const finishEdgeSwipe = useCallback((event: GestureResponderEvent) => {
+    const start = edgeStartRef.current;
+    edgeStartRef.current = null;
+    drawerDragRef.current.active = false;
+    if (!start) return;
+    const value = drawerProgressFromDrag(drawerDragRef.current.start, event.nativeEvent.pageX - start.x, drawerWidthPx);
+    const velocity = (event.nativeEvent.pageX - start.lastX) / Math.max(1, event.nativeEvent.timestamp - start.lastTime);
+    animateDrawer(shouldSettleDrawerOpen(value, drawerWidthPx, velocity), velocity * 1000);
+  }, [animateDrawer, drawerWidthPx]);
+  const cancelEdgeSwipe = useCallback(() => {
+    edgeStartRef.current = null;
+    drawerDragRef.current.active = false;
+    animateDrawer(menuRef.current, 0);
+  }, [animateDrawer]);
+  const beginEdgeSwipe = useCallback(() => {
+    drawerDragRef.current.active = true;
+    drawerDragRef.current.start = drawerProgressValue.current;
+    drawerProgress.stopAnimation();
+  }, [drawerProgress]);
+  const androidResponder = Platform.OS === 'android' ? {
+    onStartShouldSetResponder: startEdgeSwipe,
+    onMoveShouldSetResponder: claimEdgeSwipe,
+    onResponderGrant: beginEdgeSwipe,
+    onResponderMove: moveEdgeSwipe,
+    onResponderRelease: finishEdgeSwipe,
+    onResponderTerminate: cancelEdgeSwipe,
+    onResponderTerminationRequest: () => false,
+  } : {};
   const [adding, setAdding] = useState(false);
   const moving = useRef(false);
   const [search, setSearch] = useState('');
@@ -74,6 +165,8 @@ export default function NotesScreen() {
   const [erase, setErase] = useState<string | null>(null);
   const [projectToErase, setProjectToErase] = useState<Project | null>(null);
   const [notebookToErase, setNotebookToErase] = useState<Notebook | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkErase, setBulkErase] = useState(false);
   const labelId = section.startsWith('label:') ? section.slice(6) : null;
   const projectId = section.startsWith('project:') ? section.slice(8) : null;
   const notebookId = section.startsWith('notebook:') ? section.slice(9) : null;
@@ -81,7 +174,6 @@ export default function NotesScreen() {
   const canMove = section === 'notes' || section === 'archive';
   const [notes, setNotes] = useState<NotePreview[]>([]);
   const { gridRef, register, hover, layoutChanged, cancel, release, preview, dragging, dragId, dragShift } = useNoteDropPreview(notes);
-  const reducedMotion = useReducedMotion();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -91,14 +183,18 @@ export default function NotesScreen() {
   const displayMode = getNoteDisplayMode(displayModes, section);
   const grid = getNoteGridLayout(gridWidth, theme.spacing[2], theme.spacing[1], displayMode);
   const labelsById = useMemo(() => new Map(labels.map((label) => [label.id, label])), [labels]);
-  const cardDisplay = useMemo(() => ({ width: grid.cardWidth, preview, reducedMotion, labelsById, displayMode, dragId, dragShift }),
-    [grid.cardWidth, preview, reducedMotion, labelsById, displayMode, dragId, dragShift]);
+  const selectionMode = selectedIds.length > 0;
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const cardDisplay = useMemo(() => ({ width: grid.cardWidth, preview, reducedMotion, labelsById, displayMode, dragId, dragShift, selectionMode, selectedIds }),
+    [grid.cardWidth, preview, reducedMotion, labelsById, displayMode, dragId, dragShift, selectionMode, selectedIds]);
   const displayNotes = preview && dragId ? planNoteMove(notes, dragId, preview.direction)?.notes ?? notes : notes;
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(query), 200);
     return () => clearTimeout(timer);
   }, [query]);
+
+  useEffect(() => { setSelectedIds([]); }, [section, search]);
 
   const refresh = useCallback(() => {
     const current = ++request.current;
@@ -214,6 +310,28 @@ export default function NotesScreen() {
     catch { setError('Could not update trash. Try again.'); }
   }, [refresh]);
 
+  const toggleSelect = useCallback((uuid: string) => {
+    setSelectedIds((prev) => prev.includes(uuid) ? prev.filter((id) => id !== uuid) : [...prev, uuid]);
+  }, []);
+  const clearSelection = useCallback(() => setSelectedIds([]), []);
+
+  const bulkPin = useCallback(async () => {
+    if (!selectedIds.length) return;
+    try { await setNotesFlag(selectedIds, 'pinned', true); clearSelection(); await refresh(); }
+    catch { setError('Could not update the notes. Please try again.'); }
+  }, [selectedIds, clearSelection, refresh]);
+  const bulkArchive = useCallback(async () => {
+    if (!selectedIds.length) return;
+    try { await setNotesFlag(selectedIds, 'archived', section !== 'archive'); clearSelection(); await refresh(); }
+    catch { setError('Could not update the notes. Please try again.'); }
+  }, [selectedIds, section, clearSelection, refresh]);
+  const bulkDelete = useCallback(async () => {
+    if (!selectedIds.length) return;
+    if (section === 'trash') { setBulkErase(true); return; }
+    try { await setNotesTrashed(selectedIds, true); clearSelection(); await refresh(); }
+    catch { setError('Could not update trash. Try again.'); }
+  }, [selectedIds, section, clearSelection, refresh]);
+
   const openProject = useCallback((id: string) => {
     setSection(`project:${id}`);
     if (overlayDrawer) setMenu(false);
@@ -230,7 +348,16 @@ export default function NotesScreen() {
     void archiveNotebook(id, false).then(refreshMeta).catch(() => setError('Could not restore the notebook. Try again.'));
   }, [refreshMeta]);
   const deleteNotebook = useCallback((notebook: Notebook) => setNotebookToErase(notebook), []);
-  const drawer = <NavigationDrawer visible={menu} overlay={overlayDrawer} section={section} labels={labels} projects={projects} notebooks={notebooks} onClose={() => setMenu(false)}
+  const closeDrawer = useCallback(() => {
+    animateDrawer(false);
+  }, [animateDrawer]);
+
+  const openDrawer = useCallback(() => {
+    animateDrawer(true);
+  }, [animateDrawer]);
+
+  const drawer = <NavigationDrawer visible={menu} overlay={overlayDrawer} section={section} labels={labels} projects={projects} notebooks={notebooks} onClose={closeDrawer}
+    progress={drawerProgress} drawerWidthPx={drawerWidthPx}
     onAddLabel={() => { setLabelName(''); setLabelError(''); setAddingLabel(true); }}
     onAddProject={() => { setProjectName(''); setProjectError(''); setAddingProject(true); }}
     onOpenProject={openProject}
@@ -247,36 +374,51 @@ export default function NotesScreen() {
         .catch((e) => setError(e instanceof Error ? e.message : 'Could not move notebook.'));
     }}
     onSelect={(destination) => {
-      if (destination === 'settings') { setMenu(false); router.push('/settings'); }
-      else { setSection(destination); if (overlayDrawer) setMenu(false); }
+      if (destination === 'settings') { closeDrawer(); router.push('/settings'); }
+      else { setSection(destination); if (overlayDrawer) closeDrawer(); }
     }} />;
 
+  const drawerScrimOpacity = drawerWidthPx > 0 ? drawerProgress.interpolate({
+    inputRange: [0, drawerWidthPx],
+    outputRange: [0, 1],
+    extrapolate: 'clamp',
+  }) : 0;
+
   return (
-    <View style={styles.screen}>
+    <View style={styles.screen} {...androidResponder}>
       <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
       <View style={styles.workspace}>
        {!overlayDrawer && drawer}
        <View style={styles.main} importantForAccessibility={overlayDrawer && menu ? 'no-hide-descendants' : 'auto'}>
-      <Appbar.Header statusBarHeight={0}>
-         <Appbar.Action icon="menu" accessibilityLabel={menu ? t('closeMenu') : t('openMenu')}
-          accessibilityState={{ expanded: menu }} onPress={() => { setAdding(false); setMenu(!menu); }} />
-          <Searchbar placeholder={t('search')} accessibilityLabel={t('search')} value={query} onChangeText={setQuery}
-            style={{ flex: 1, minWidth: 0, height: 48, backgroundColor: 'transparent' }} inputStyle={{ minHeight: 48 }}
-            icon="magnify" elevation={0} />
-          <DisplayModeToggle mode={displayMode} onPress={cycleDisplayMode} />
-          {section === 'notes' && wide && <SegmentedButtons value={workspace} onValueChange={(v) => setWorkspace(v as Workspace)}
-            density="small" style={{ flexShrink: 0, marginHorizontal: theme.spacing[2], minWidth: 220 }}
-            buttons={[
-              { value: 'personal', label: t('personal'), style: { minWidth: 104 } },
-              { value: 'work', label: t('work'), style: { minWidth: 84 } },
-            ]} />}
-          <AccountMenu />
+      <Appbar.Header statusBarHeight={0} style={selectionMode ? { backgroundColor: theme.colors.secondaryContainer } : undefined}>
+         {selectionMode ? <>
+           <Appbar.Action icon="close" accessibilityLabel="Clear selection" onPress={clearSelection} />
+           <Appbar.Content title={`${selectedIds.length} selected`} />
+           <Appbar.Action icon="pin-outline" accessibilityLabel="Pin selected notes" onPress={() => void bulkPin()} />
+           <Appbar.Action icon={section === 'archive' ? 'archive-arrow-up-outline' : 'archive-outline'} accessibilityLabel={section === 'archive' ? 'Unarchive selected notes' : 'Archive selected notes'} onPress={() => void bulkArchive()} />
+           <Appbar.Action icon="delete-outline" accessibilityLabel={section === 'trash' ? 'Delete selected notes permanently' : 'Move selected notes to trash'} onPress={() => void bulkDelete()} />
+         </> : <>
+           <Appbar.Action icon="menu" accessibilityLabel={menu ? t('closeMenu') : t('openMenu')}
+            accessibilityState={{ expanded: menu }} onPress={() => { setAdding(false); if (menu) closeDrawer(); else openDrawer(); }} />
+            <Searchbar placeholder={t('search')} accessibilityLabel={t('search')} value={query} onChangeText={setQuery}
+              style={{ flex: 1, minWidth: 0, height: 48, backgroundColor: 'transparent' }} inputStyle={{ minHeight: 48 }}
+              icon="magnify" elevation={0} />
+            <DisplayModeToggle mode={displayMode} onPress={cycleDisplayMode} />
+            {section === 'notes' && wide && <SegmentedButtons value={workspace} onValueChange={(v) => setWorkspace(v as Workspace)}
+              density="small" style={{ flexShrink: 0, marginHorizontal: theme.spacing[2], minWidth: 220 }}
+              buttons={[
+                { value: 'personal', label: t('personal'), style: { minWidth: 104 } },
+                { value: 'work', label: t('work'), style: { minWidth: 84 } },
+              ]} />}
+            <AccountMenu />
+         </>}
       </Appbar.Header>
       {notebookId ? <NotebookView notebookId={notebookId} search={search} displayMode={displayMode} onClose={() => setSection('notes')} onChanged={refreshMeta} />
       : projectId ? <ProjectView projectId={projectId} search={search} displayMode={displayMode} onClose={() => setSection('notes')} onChanged={refreshMeta} /> : <>
       <View style={{ paddingHorizontal: theme.spacing[4], paddingTop: theme.spacing[3], paddingBottom: theme.spacing[3], gap: theme.spacing[3] }}>
           {hostedWeb() && cloud.signedIn && <Text variant="labelSmall" accessibilityLiveRegion="polite">
-            {t(cloud.error ? 'syncError' : cloud.busy || !cloud.lastSyncedAt ? 'syncing' : 'synced')}{cloud.error ? ` · ${cloud.error}` : ''}
+            {t(cloud.offline ? 'offline' : cloud.error ? 'syncError' : cloud.busy || !cloud.lastSyncedAt ? 'syncing' : 'synced')}
+            {!cloud.offline && cloud.error ? ` · ${cloud.error}` : ''}
           </Text>}
           {section === 'notes' && <QuickNoteComposer workspace={workspace} labelId={labelId} onCreated={() => { void refresh(); }} onError={setError} />}
           {cloud.client.canShare && section === 'notes' && <Button icon="account-multiple-outline"
@@ -356,7 +498,8 @@ export default function NotesScreen() {
              onDrop={drop} onHover={animateHover} onCancel={cancel} onRegister={register} reducedMotion={reducedMotion}
              canMove={canMove} onTrash={onTrash}
             insertAt={preview?.target === item.uuid ? (preview.after ? 'bottom' : 'top') : undefined}
-            dragShift={item.uuid === dragId ? dragShift : undefined} />}
+            dragShift={item.uuid === dragId ? dragShift : undefined}
+            selected={selectedSet.has(item.uuid)} selectionMode={selectionMode} onSelectToggle={toggleSelect} />}
           ListEmptyComponent={<Text variant="bodyLarge">
              {search || labelId ? 'No matching notes.' : section === 'trash' ? 'Trash is empty.' :
                section === 'archive' ? 'No archived notes.' : 'A little space for your thoughts. Create your first note.'}
@@ -375,12 +518,14 @@ export default function NotesScreen() {
        </View>
        </View>
       </SafeAreaView>
-      {overlayDrawer && menu && <>
-        <StatusBar style="light" />
+      {overlayDrawer && <Animated.View pointerEvents={menu ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, { zIndex: 10, opacity: drawerScrimOpacity }]}
+        {...androidResponder}>
+        <StatusBar style={menu ? 'light' : undefined} />
         <Pressable accessibilityLabel="Close navigation menu" accessibilityRole="button"
-          onPress={() => setMenu(false)} style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.backdrop, zIndex: 10 }]} />
-      </>}
-      {overlayDrawer && <View pointerEvents={menu ? 'auto' : 'none'} style={[styles.overlay, { width: Math.min(320, width * 0.8), zIndex: 12 }]}>
+          onPress={closeDrawer} style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.backdrop }]} />
+      </Animated.View>}
+      {overlayDrawer && <View pointerEvents={menu ? 'auto' : 'none'} style={[styles.overlay, { width: drawerWidthPx, zIndex: 12 }]}
+        {...androidResponder}>
         {drawer}
       </View>}
       <Portal>
@@ -416,6 +561,20 @@ export default function NotesScreen() {
                setErase(null);
                try { await eraseTrashedNote(erase); await refresh(); }
                catch { setError('Could not delete the note. Try again.'); }
+             }}>Delete permanently</Button>
+           </Dialog.Actions>
+         </Dialog>
+         <Dialog visible={bulkErase} onDismiss={() => setBulkErase(false)}>
+           <Dialog.Title>Delete permanently?</Dialog.Title>
+           <Dialog.Content><Text>You can’t restore these notes after deleting them.</Text></Dialog.Content>
+           <Dialog.Actions>
+             <Button onPress={() => setBulkErase(false)}>Cancel</Button>
+             <Button onPress={async () => {
+               const ids = selectedIds;
+               setBulkErase(false);
+               clearSelection();
+               try { await eraseTrashedNotes(ids); await refresh(); }
+               catch { setError('Could not delete the notes. Try again.'); }
              }}>Delete permanently</Button>
            </Dialog.Actions>
          </Dialog>

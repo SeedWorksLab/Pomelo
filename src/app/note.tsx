@@ -5,8 +5,10 @@ import { ActivityIndicator, Button, Checkbox, Dialog, IconButton, Portal, Text }
 import { NoteEditorFrame } from '../components/note-editor-frame';
 import { AutoDismissTextInput } from '../components/auto-dismiss-text-input';
 import { WrappingTextInput } from '../components/wrapping-text-input';
-import { getNote, saveNoteDraft, setNoteTrashed } from '../database/notes';
+import { getNote, moveNoteToMain, moveNoteToPhase, moveNoteToSection, saveNoteDraft, setNoteTrashed } from '../database/notes';
 import { getLabels } from '../database/labels';
+import { getPhases, getProjects } from '../database/projects';
+import { getNotebooks, getSections } from '../database/notebooks';
 import { NOTE_LIMITS, type ChecklistItem, type Label, type Note, type NoteInput, type TextFormat } from '../models/note';
 import { NoteAutosave, type SaveStatus } from '../services/note-autosave';
 import { NoteHistory, type EditorDraft } from '../services/note-history';
@@ -151,6 +153,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     return () => { cancelled = true; };
   }, [focusItem, focusAtEnd]);
   const [formatOpen, setFormatOpen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const [colorOpen, setColorOpen] = useState<'text' | 'background' | null>(null);
   const [opacityInput, setOpacityInput] = useState<string | null>(null);
   const [labelsOpen, setLabelsOpen] = useState(false);
@@ -183,6 +186,9 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
   const [moreMounted, setMoreMounted] = useState(false);
   const [moreOverlayOpacity] = useState(() => new Animated.Value(0));
   const [moreSheetOffset] = useState(() => new Animated.Value(320));
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [moveLoading, setMoveLoading] = useState(false);
+  const [moveTargets, setMoveTargets] = useState<{ projects: { id: string; name: string; phases: { id: string; name: string }[] }[]; notebooks: { id: string; name: string; sections: { id: string; name: string; color: string }[] }[] }>({ projects: [], notebooks: [] });
   const openMore = useCallback(() => {
     setMoreMounted(true);
     moreOverlayOpacity.setValue(0);
@@ -198,6 +204,31 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
       Animated.timing(moreSheetOffset, { toValue: 320, duration: 180, useNativeDriver: true }),
     ]).start(({ finished }) => { if (finished) setMoreMounted(false); });
   }, [moreOverlayOpacity, moreSheetOffset]);
+
+  const loadMoveTargets = useCallback(async () => {
+    setMoveLoading(true);
+    try {
+      const [projects, notebooks] = await Promise.all([getProjects(), getNotebooks()]);
+      const [projectPhases, notebookSections] = await Promise.all([
+        Promise.all(projects.map((project) => getPhases(project.id))),
+        Promise.all(notebooks.map((notebook) => getSections(notebook.id))),
+      ]);
+      setMoveTargets({
+        projects: projects.map((project, index) => ({ id: project.id, name: project.name || 'Untitled project', phases: projectPhases[index].map((phase) => ({ id: phase.id, name: phase.name || 'Phase' })) })),
+        notebooks: notebooks.map((notebook, index) => ({ id: notebook.id, name: notebook.name || 'Untitled notebook', sections: notebookSections[index].map((section) => ({ id: section.id, name: section.name || 'Section', color: section.color })) })),
+      });
+    } catch {
+      setError('Could not load move destinations. Try again.');
+    } finally {
+      setMoveLoading(false);
+    }
+  }, []);
+
+  const openMove = useCallback(() => {
+    closeMore();
+    setMoveOpen(true);
+    void loadMoveTargets();
+  }, [closeMore, loadMoveTargets]);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [action, setAction] = useState<'items' | 'note' | null>(null);
   const [status, setStatus] = useState<SaveStatus>(note ? 'saved' : 'idle');
@@ -221,6 +252,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     setCanUndo(history.canUndo);
     setCanRedo(history.canRedo);
   }, [history]);
+
 
 
   const shareId = shared?.id;
@@ -297,6 +329,46 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     if (leaving.current || disabled) return;
     applyRevision(history.redo(latest.current));
   };
+
+  const applyMove = useCallback(async (work: (uuid: string) => Promise<void>, draftChanges?: Partial<Required<NoteInput>>) => {
+    setMoveLoading(true);
+    setError(null);
+    try {
+      const flushed = await autosave.flush();
+      if (!flushed) throw new Error('Could not save the note before moving it. Try again.');
+      const id = autosave.uuid;
+      if (!id) {
+        // Unsaved empty note: keep the destination in draft so first save lands there.
+        if (draftChanges) edit(draftChanges, 'move');
+        setMoveOpen(false);
+        return;
+      }
+      await work(id);
+      const current = await getNote(id);
+      if (current) {
+        autosave.replaceBase(current);
+        const fields = { title: current.title, body: current.kind === 'text' ? current.body : '', kind: current.kind,
+          items: current.items, background: current.background, formats: current.formats ?? {}, labelId: current.labelId ?? null,
+          workspace: current.workspace ?? 'personal', projectPhaseId: current.projectPhaseId ?? null, projectDefault: current.projectDefault ?? false,
+          notebookSectionId: current.notebookSectionId ?? null, canvas: current.canvas ?? emptyCanvas() };
+        latest.current = fields as Required<NoteInput>;
+        setDraft(fields as Required<NoteInput>);
+      } else if (draftChanges) {
+        // Move succeeded but note isn't readable in this view; keep local draft aligned.
+        latest.current = { ...latest.current, ...draftChanges };
+        setDraft(latest.current);
+      }
+      history.reset();
+      syncHistory();
+      setMoveOpen(false);
+    } catch (e) {
+      setMoveOpen(false);
+      setError(e instanceof Error && e.message ? e.message : 'Could not move this note. Try again.');
+    } finally {
+      setMoveLoading(false);
+    }
+  }, [autosave, edit, history, syncHistory]);
+
   const setItems = (change: (current: ChecklistItem[]) => ChecklistItem[], key = 'items', group = false) => {
     const items = change(latest.current.items);
     if (items === latest.current.items) return;
@@ -549,13 +621,16 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     {autosave.busy && <Button onPress={() => { autosave.discardPending(); leave(); }}>Discard unsaved edit and close</Button>}
   </NoteEditorFrame>;
   return (
-     <NoteEditorFrame color={surface} image={image} opacity={customImage?.opacity ?? defaultImageOpacity} lightIcons={lightIcons} onClose={() => {
+     <NoteEditorFrame color={surface} image={image} opacity={customImage?.opacity ?? defaultImageOpacity} lightIcons={lightIcons} fullscreen={Platform.OS === 'web' && fullscreen} onClose={() => {
        if (action) setAction(null);
        else if (moreMounted) closeMore();
        else leave();
      }}>
         <View style={[styles.row, { paddingHorizontal: theme.spacing[2], paddingVertical: theme.spacing[1], gap: theme.spacing[1] }]}>
           <IconButton icon="arrow-left" iconColor={ink} accessibilityLabel={t('back')} disabled={savingExit} onPress={leave} />
+          {Platform.OS === 'web' && <IconButton icon={fullscreen ? 'arrow-collapse' : 'arrow-expand'} iconColor={ink}
+            accessibilityLabel={fullscreen ? t('exitFullscreen') : t('fullscreen')}
+            onPress={() => setFullscreen((value) => !value)} style={styles.roundedSquare} />}
           <View style={styles.fill} />
           {!shared && autosave.uuid && <IconButton icon={isPinned ? 'pin' : 'pin-outline'} iconColor={ink} accessibilityLabel={isPinned ? 'Unpin note' : 'Pin note'}
             disabled={disabled} onPress={async () => { try { const { setNoteFlag } = await import('../database/notes'); await setNoteFlag(autosave.uuid!, 'pinned', !isPinned); setIsPinned(!isPinned); } catch { setError('Could not update pin.'); } }} style={styles.roundedSquare} />}
@@ -665,6 +740,49 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
               }}>Apply</Button>
            </Dialog.Actions>
          </Dialog>
+         <Dialog visible={moveOpen} onDismiss={() => { if (!moveLoading) setMoveOpen(false); }}>
+           <Dialog.Title>Move note</Dialog.Title>
+           <Dialog.ScrollArea style={{ maxHeight: 420 }}>
+             <ScrollView keyboardShouldPersistTaps="handled">
+               {moveLoading && <View style={{ paddingVertical: theme.spacing[4] }}><ActivityIndicator accessibilityLabel="Loading destinations" /></View>}
+               <Text variant="labelLarge" style={{ paddingHorizontal: theme.spacing[4], paddingTop: theme.spacing[2], paddingBottom: theme.spacing[1] }}>Main notes</Text>
+               {(['personal', 'work'] as const).map((workspace) => {
+                 const selected = !draft.projectPhaseId && !draft.notebookSectionId && draft.workspace === workspace;
+                 return <Button key={workspace} mode="text" icon={selected ? 'check' : (workspace === 'work' ? 'briefcase-outline' : 'home-outline')}
+                   disabled={moveLoading} style={styles.moveItem}
+                   onPress={() => void applyMove((id) => moveNoteToMain(id, workspace), { workspace, projectPhaseId: null, projectDefault: false, notebookSectionId: null })}>
+                   {t(workspace)}
+                 </Button>;
+               })}
+               {moveTargets.projects.length > 0 && <Text variant="labelLarge" style={{ paddingHorizontal: theme.spacing[4], paddingTop: theme.spacing[3], paddingBottom: theme.spacing[1] }}>Projects</Text>}
+               {moveTargets.projects.map((project) => <View key={project.id}>
+                 <Text variant="bodyMedium" style={{ paddingHorizontal: theme.spacing[4], paddingTop: theme.spacing[2], color: theme.colors.onSurfaceVariant }}>{project.name}</Text>
+                 {project.phases.map((phase) => {
+                   const selected = draft.projectPhaseId === phase.id;
+                   return <Button key={phase.id} mode="text" icon={selected ? 'check' : 'folder-outline'} disabled={moveLoading} style={styles.moveItem}
+                     onPress={() => void applyMove((id) => moveNoteToPhase(id, phase.id), { workspace: 'work', projectPhaseId: phase.id, projectDefault: false, notebookSectionId: null })}>
+                     {phase.name}
+                   </Button>;
+                 })}
+               </View>)}
+               {moveTargets.notebooks.length > 0 && <Text variant="labelLarge" style={{ paddingHorizontal: theme.spacing[4], paddingTop: theme.spacing[3], paddingBottom: theme.spacing[1] }}>Notebooks</Text>}
+               {moveTargets.notebooks.map((notebook) => <View key={notebook.id}>
+                 <Text variant="bodyMedium" style={{ paddingHorizontal: theme.spacing[4], paddingTop: theme.spacing[2], color: theme.colors.onSurfaceVariant }}>{notebook.name}</Text>
+                 {notebook.sections.map((section) => {
+                   const selected = draft.notebookSectionId === section.id;
+                   return <Button key={section.id} mode="text" icon={selected ? 'check' : 'book-outline'} disabled={moveLoading} style={styles.moveItem}
+                     onPress={() => void applyMove((id) => moveNoteToSection(id, section.id), { projectPhaseId: null, projectDefault: false, notebookSectionId: section.id })}>
+                     {section.name}
+                   </Button>;
+                 })}
+               </View>)}
+               {!moveLoading && moveTargets.projects.length === 0 && moveTargets.notebooks.length === 0 && <Text style={{ paddingHorizontal: theme.spacing[4], paddingVertical: theme.spacing[2], color: theme.colors.onSurfaceVariant }}>No projects or notebooks yet.</Text>}
+             </ScrollView>
+           </Dialog.ScrollArea>
+           <Dialog.Actions>
+             <Button onPress={() => setMoveOpen(false)} disabled={moveLoading}>Cancel</Button>
+           </Dialog.Actions>
+         </Dialog>
         <Dialog visible={action !== null} onDismiss={() => setAction(null)}>
            <Dialog.Title>{action === 'items' ? 'Delete checked items?' : 'Move note to trash?'}</Dialog.Title>
            <Dialog.Content><Text>{action === 'items' ? 'These items will be removed from the checklist.' : 'You can restore this note from Trash for 30 days.'}</Text></Dialog.Content>
@@ -693,7 +811,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
               </Text>
               {kind === 'checklist' && <Button mode="text" icon="checkbox-marked-circle-outline" onPress={() => { closeMore(); setItems(uncheckAll, 'uncheck-all'); }}>Uncheck all items</Button>}
               {kind === 'checklist' && <Button mode="text" icon="delete-sweep-outline" onPress={() => { closeMore(); setAction('items'); }}>Delete checked items</Button>}
-              {!shared && !draft.projectPhaseId && !draft.notebookSectionId && <Button mode="text" icon="swap-horizontal" onPress={() => { closeMore(); edit({ workspace: draft.workspace === 'work' ? 'personal' : 'work' }, 'workspace'); }}>{`${t('moveTo')} ${t(draft.workspace === 'work' ? 'personal' : 'work')}`}</Button>}
+              {!shared && <Button mode="text" icon="folder-arrow-right-outline" onPress={openMove}>Move</Button>}
               {autosave.uuid && !shared && <Button mode="text" icon="delete-outline" onPress={() => { closeMore(); setAction('note'); }}>Move to trash</Button>}
               <Button mode="text" icon="magnify" onPress={() => { closeMore(); setError('Search in note is not available yet.'); }}>Search in note</Button>
             </Animated.View>
@@ -719,4 +837,5 @@ const styles = StyleSheet.create({
   sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' },
   sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden' },
   sheetHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginTop: 10, marginBottom: 6 },
+  moveItem: { justifyContent: 'flex-start' },
 });

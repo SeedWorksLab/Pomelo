@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useRecyclingState } from '@shopify/flash-list';
-import { Animated, Image, Platform, StyleSheet, View, type GestureResponderEvent } from 'react-native';
-import { Card, Text } from 'react-native-paper';
+import { Animated, Image, Platform, Pressable, StyleSheet, View, type GestureResponderEvent } from 'react-native';
+import { Card, Checkbox, Text } from 'react-native-paper';
 import type { Label, NoteDisplayMode, NotePreview } from '../models/note';
 import { useAppTheme } from '../theme';
 import { backgroundColor, backgroundImage, defaultImageOpacity, localImageOptions } from '../theme/backgrounds';
@@ -30,11 +30,14 @@ interface Props {
   canMove: boolean;
   onTrash: (uuid: string, operation: 'trash' | 'restore' | 'erase') => void;
   dragShift?: { x: number; y: number };
+  selected?: boolean;
+  selectionMode?: boolean;
+  onSelectToggle?: (uuid: string) => void;
 }
 
 
 export const NoteCard = memo(function NoteCard({ note, label, width, displayMode = 'comfortable', onOpen, onFlag, onMove, onDrop, onHover,
-  onCancel, onRegister, insertAt, reducedMotion, canMove, onTrash, dragShift }: Props) {
+  onCancel, onRegister, insertAt, reducedMotion, canMove, onTrash, dragShift, selected = false, selectionMode = false, onSelectToggle }: Props) {
   const theme = useAppTheme();
   const { preferences } = usePreferences();
   const rows = displayMode !== 'comfortable';
@@ -42,7 +45,8 @@ export const NoteCard = memo(function NoteCard({ note, label, width, displayMode
   const previewLines = displayMode === 'compact' ? 1 : preferences.cutoff;
   const [translation] = useState(() => new Animated.ValueXY());
   const [dragging, setDragging] = useRecyclingState(false, [note.uuid]);
-  const touch = useRef<{ x: number; y: number; held: boolean } | null>(null);
+  const [hovered, setHovered] = useState(false);
+  const touch = useRef<{ x: number; y: number; held: boolean; moved: boolean } | null>(null);
   const finger = useRef({ x: 0, y: 0 });
   const shiftRef = useRef({ x: 0, y: 0 });
   const register = useCallback((view: View | null) => onRegister(note.uuid, view), [note.uuid, onRegister]);
@@ -64,15 +68,25 @@ export const NoteCard = memo(function NoteCard({ note, label, width, displayMode
   }, [dragShift, dragging, translation]);
   const hold = () => {
     const start = touch.current;
-    if (!start) return;
+    if (!start || start.moved) return;
+    // Android: long-press selects (when supported) instead of starting drag reorder.
+    if (onSelectToggle) {
+      start.held = true;
+      onSelectToggle(note.uuid);
+      return;
+    }
+    if (!canMove) return;
     start.held = true;
     setDragging(true, true);
     onHover(note.uuid, start.x, start.y);
   };
   const finish = (event: GestureResponderEvent, canceled: boolean) => {
-    const held = touch.current?.held;
+    const start = touch.current;
+    const held = start?.held;
     touch.current = null;
     if (!held) return;
+    // Selection long-press does not start a drag.
+    if (!dragging) return;
     finger.current = { x: 0, y: 0 };
     shiftRef.current = { x: 0, y: 0 };
     translation.setValue({ x: 0, y: 0 });
@@ -124,16 +138,33 @@ export const NoteCard = memo(function NoteCard({ note, label, width, displayMode
      </View>}
     {!titleOnly && label && <NoteLabelBadge label={label} />}
    </View>;
-  return <Animated.View {...(Platform.OS === 'web' ? {} : {
+  const showCheckbox = Platform.OS === 'web' && !!onSelectToggle && !note.trashedAt && (hovered || selected || selectionMode);
+  const press = () => {
+    if (note.trashedAt) return;
+    if (selectionMode && onSelectToggle) { onSelectToggle(note.uuid); return; }
+    onOpen(note.uuid);
+  };
+  const borderColor = selected ? theme.colors.primary : (Platform.OS === 'web' && hovered && !note.trashedAt ? theme.colors.outline : theme.colors.outlineVariant);
+
+  const webHover = Platform.OS === 'web' ? ({
+    onMouseEnter: () => setHovered(true),
+    onMouseLeave: () => setHovered(false),
+  } as const) : {};
+  return <Animated.View {...(Platform.OS === 'web' ? webHover : {
     onTouchStart: (event: GestureResponderEvent) => {
       if (event.nativeEvent.touches.length > 1) { finish(event, true); return; }
-      touch.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY, held: false };
+      touch.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY, held: false, moved: false };
     },
     onTouchMove: (event: GestureResponderEvent) => {
       const start = touch.current;
-      if (!start?.held) return;
+      if (!start) return;
       const { pageX, pageY } = event.nativeEvent;
-      finger.current = { x: pageX - start.x, y: pageY - start.y };
+      const dx = pageX - start.x;
+      const dy = pageY - start.y;
+      if (!start.held && Math.hypot(dx, dy) > 8) start.moved = true;
+      if (!start.held) return;
+      if (!dragging) return;
+      finger.current = { x: dx, y: dy };
       translation.setValue({
         x: finger.current.x - shiftRef.current.x,
         y: finger.current.y - shiftRef.current.y,
@@ -145,15 +176,24 @@ export const NoteCard = memo(function NoteCard({ note, label, width, displayMode
   })}
     style={{ width, margin: theme.spacing[1], opacity: dragging ? 0.65 : 1, transform: translation.getTranslateTransform() }}>
      <View collapsable={false} ref={register}>
-     <WebNoteDrag key={note.uuid} enabled={canMove} onHover={(x, y) => onHover(note.uuid, x, y)} onCancel={() => onCancel(note.uuid)}
+     <WebNoteDrag key={note.uuid} enabled={canMove && !selectionMode} onHover={(x, y) => onHover(note.uuid, x, y)} onCancel={() => onCancel(note.uuid)}
        onDrop={(x, y) => onDrop(note.uuid, x, y)}>
-     <Card mode="outlined" onPress={note.trashedAt ? undefined : () => onOpen(note.uuid)} delayLongPress={220}
-       onLongPress={canMove ? hold : undefined} accessibilityLabel={note.title || 'Untitled note'}
+     <Card mode="outlined" onPress={press} delayLongPress={220}
+       onLongPress={Platform.OS !== 'web' && (onSelectToggle || canMove) ? hold : undefined} accessibilityLabel={note.title || 'Untitled note'}
       style={{ backgroundColor: color, overflow: 'hidden', borderRadius: rows ? theme.radii.small : theme.radii.large,
-        minHeight: displayMode === 'compact' ? 72 : titleOnly ? 56 : undefined }}>
+        minHeight: displayMode === 'compact' ? 72 : titleOnly ? 56 : undefined,
+        borderColor, borderWidth: selected ? 2 : 1 }}>
        {image && <View pointerEvents="none" style={StyleSheet.absoluteFill}><Image source={image} resizeMode="cover"
          style={{ width: '100%', height: '100%', opacity: localImageOptions(note.background)?.opacity ?? defaultImageOpacity }} /></View>}
        {content}
+       {showCheckbox && <Pressable
+         accessibilityRole="checkbox"
+         accessibilityLabel={selected ? `Deselect ${note.title || 'Untitled note'}` : `Select ${note.title || 'Untitled note'}`}
+         accessibilityState={{ checked: selected }}
+         onPress={(e) => { e.stopPropagation?.(); onSelectToggle?.(note.uuid); }}
+         style={{ position: 'absolute', top: 0, right: 0, padding: 2, backgroundColor: color + 'CC', borderBottomLeftRadius: 8 }}>
+         <Checkbox status={selected ? 'checked' : 'unchecked'} />
+       </Pressable>}
     </Card>
     </WebNoteDrag>
     </View>

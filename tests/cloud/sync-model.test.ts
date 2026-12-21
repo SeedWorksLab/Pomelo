@@ -1,5 +1,6 @@
 import { mergeNotes, type SyncNote } from '../../src/cloud/sync-model';
 import { parseSyncNote } from '../../src/cloud/validation';
+import { buildSharedStyle } from '../../src/cloud/shared-style';
 import { noteBody } from '../../src/services/note-service';
 
 const base: SyncNote = {
@@ -59,6 +60,20 @@ it('merges item text and completion independently', () => {
     checklist([{ id: 'a', text: 'Milk', done: true }]));
   expect(result.conflict).toBeNull();
   expect(result.note.items).toEqual([{ id: 'a', text: 'Oat milk', done: true }]);
+});
+it('merges checklist indentation from the wire carrier without a conflict', () => {
+  const original = checklist([{ id: 'a', text: 'Milk', done: false }, { id: 'b', text: 'Tea', done: false }]);
+  const wire = parseSyncNote({ ...original, sharedStyle: buildSharedStyle({ items: [
+    original.items[0], { ...original.items[1], indented: true },
+  ] }) });
+  expect(wire.items).toEqual(original.items);
+  expect(wire.sharedStyle?.indentation).toEqual(['b']);
+  const remote = { ...original, sharedStyle: buildSharedStyle({ items: [
+    { ...original.items[0], indented: true }, original.items[1],
+  ] }) };
+  const result = mergeNotes(original, wire, remote);
+  expect(result.conflict).toBeNull();
+  expect(result.note.sharedStyle?.indentation).toEqual(['a', 'b']);
 });
 it('removes unchanged items, but preserves edit-versus-removal conflicts', () => {
   const original = checklist([{ id: 'a', text: 'Milk', done: false }]);

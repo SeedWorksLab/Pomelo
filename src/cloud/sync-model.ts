@@ -62,8 +62,22 @@ export function mergeNotes(base: SyncNote | null, local: SyncNote, remote: SyncN
     note.formats = choose(base.formats, local.formats, remote.formats);
   }
   if (base.sharedStyle || local.sharedStyle || remote.sharedStyle) {
-    note.sharedStyle = choose(base.sharedStyle, local.sharedStyle, remote.sharedStyle);
-    if (!note.sharedStyle) delete note.sharedStyle;
+    const before = base.sharedStyle, ours = local.sharedStyle, theirs = remote.sharedStyle;
+    if (ours && theirs) {
+      // Indentation is per item, so unrelated indents must not become conflicts.
+      const ids = new Set([...(before?.indentation ?? []), ...ours.indentation, ...theirs.indentation]);
+      const indentation = [...ids].filter((id) => choose(before?.indentation.includes(id) ?? false,
+        ours.indentation.includes(id), theirs.indentation.includes(id))).sort();
+      note.sharedStyle = {
+        formats: choose(before?.formats ?? {}, ours.formats, theirs.formats),
+        color: choose(before?.color ?? null, ours.color, theirs.color),
+        indentation,
+      };
+    } else {
+      const selected = choose(before, ours, theirs);
+      if (selected) note.sharedStyle = selected;
+      else delete note.sharedStyle;
+    }
   }
   if (local.kind === 'checklist' && remote.kind === 'checklist' && base.kind === 'checklist') {
     const before = new Map(base.items.map((item) => [item.id, item]));

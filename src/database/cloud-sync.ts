@@ -4,7 +4,7 @@ import { serializeWrite } from './write-queue';
 import { mergeNotes, type PendingNote, type RemoteNote, type SyncNote } from '../cloud/sync-model';
 import { parseSyncNote } from '../cloud/validation';
 import { SEED_CLOUD_ORIGIN } from '../cloud/network-policy';
-import { buildSharedStyle } from '../cloud/shared-style';
+import { buildSharedStyle, hasSharedAppearance } from '../cloud/shared-style';
 import { utf8ByteLength } from '../services/text-bytes';
 import { mergeEntities, type PendingEntity, type RemoteEntity, type SyncEntity } from '../cloud/project-sync-model';
 import { parseSyncEntity } from '../cloud/project-validation';
@@ -35,6 +35,11 @@ const portableBackground = (value: string) =>
 function snapshot(row: StoredNoteRow): SyncNote {
   const items = JSON.parse(row.items_json) as SyncNote['items'];
   const canvas = row.kind === 'canvas' ? (row.canvas_json || '') : undefined;
+  // Indentation rides on the shared-style carrier for every checklist, but local
+  // formatting and colors are only published after explicit sharing consent.
+  const sharedStyle = row.deleted_at ? undefined : row.shared_style_sync === 1
+    ? buildSharedStyle({ items, background: row.background, formats: JSON.parse(row.format_json) })
+    : row.kind === 'checklist' ? buildSharedStyle({ items }) : undefined;
   return parseSyncNote({
     uuid: row.uuid, title: row.title, body: row.body, pinned: row.pinned === 1, archived: row.archived === 1,
     createdAt: row.created_at, updatedAt: row.updated_at, deletedAt: row.deleted_at,
@@ -43,9 +48,7 @@ function snapshot(row: StoredNoteRow): SyncNote {
     workspace: row.workspace ?? 'personal', projectPhaseId: row.project_phase_id ?? null, projectDefault: row.project_default === 1,
     ...(row.notebook_section_id ? { notebookSectionId: row.notebook_section_id } : {}),
     ...(canvas !== undefined ? { canvas } : {}),
-    ...(row.shared_style_sync === 1 && !row.deleted_at ? { sharedStyle: buildSharedStyle({
-      items, background: row.background, formats: JSON.parse(row.format_json),
-    }) } : {}),
+    ...(sharedStyle ? { sharedStyle } : {}),
   });
 }
 
@@ -317,8 +320,9 @@ async function writeNote(db: SQLiteDatabase, note: SyncNote, background = note.b
     ? { ...item, indented: indentation.get(item.id) } : item);
   const canvasJson = note.kind === 'canvas' ? JSON.stringify(note.canvas ?? { version: 1, strokes: [], texts: [] }) : '';
   const trashedAt = note.deletedAt ? null : note.trashedAt ?? null;
-  const sharedStyleSync = Number(!!note.sharedStyle);
-  const formatJson = JSON.stringify(note.sharedStyle?.formats ?? {});
+  const sharedAppearance = hasSharedAppearance(note.sharedStyle) ? note.sharedStyle : undefined;
+  const sharedStyleSync = Number(!!sharedAppearance);
+  const formatJson = JSON.stringify(sharedAppearance?.formats ?? {});
   const existing = await db.getFirstAsync<{ uuid: string }>('SELECT uuid FROM notes WHERE uuid = ?', note.uuid);
   if (existing) {
     // An INSERT ... ON CONFLICT DO UPDATE applies its conflict algorithm to statements
@@ -352,20 +356,29 @@ async function writeNote(db: SQLiteDatabase, note: SyncNote, background = note.b
 }
 
 /**
- * A note can arrive before the project phase or notebook section it belongs
- * to (older servers omit those sync RPCs). Keep the note text and drop only
- * references this device cannot resolve yet, so SQLite's foreign keys do not
- * reject the whole sync page.
+ * A note can arrive before its project phase or notebook section. Never drop
+ * those references: a missing parent would move a project note onto the main
+ * notes screen. Create hidden, locally clean placeholders instead; the real
+ * structure replaces them when its sync page arrives.
  */
-async function portableNoteRefs(db: SQLiteDatabase, note: SyncNote): Promise<SyncNote> {
-  const projectPhaseId = note.projectPhaseId
-    && await db.getFirstAsync('SELECT 1 FROM project_phases WHERE id = ?', note.projectPhaseId)
-    ? note.projectPhaseId : null;
-  const notebookSectionId = note.notebookSectionId
-    && await db.getFirstAsync('SELECT 1 FROM notebook_sections WHERE id = ?', note.notebookSectionId)
-    ? note.notebookSectionId : null;
-  if (projectPhaseId === (note.projectPhaseId ?? null) && notebookSectionId === (note.notebookSectionId ?? null)) return note;
-  return { ...note, projectPhaseId, notebookSectionId };
+const ORPHAN_PROJECT_ID = '00000000-0000-4000-8000-000000000001';
+const ORPHAN_NOTEBOOK_ID = '00000000-0000-4000-8000-000000000002';
+
+async function ensureNoteParents(db: SQLiteDatabase, note: SyncNote): Promise<void> {
+  if (note.projectPhaseId && !await db.getFirstAsync('SELECT 1 FROM project_phases WHERE id = ?', note.projectPhaseId)) {
+    await ensureProjectParent(db, ORPHAN_PROJECT_ID, note);
+    await db.runAsync(`INSERT INTO project_phases(id,project_id,name,prerequisites,budget_eur,spend_eur,position,deleted_at,created_at,updated_at)
+      VALUES (?, ?, '', '', 0, 0, 0, ?, ?, ?)`,
+    note.projectPhaseId, ORPHAN_PROJECT_ID, note.deletedAt ?? note.updatedAt, note.createdAt, note.updatedAt);
+    await db.runAsync('UPDATE project_sync SET synced_version = version WHERE kind = ? AND uuid = ?', 'phase', note.projectPhaseId);
+  }
+  if (note.notebookSectionId && !await db.getFirstAsync('SELECT 1 FROM notebook_sections WHERE id = ?', note.notebookSectionId)) {
+    await ensureNotebookParent(db, ORPHAN_NOTEBOOK_ID, note);
+    await db.runAsync(`INSERT INTO notebook_sections(id,notebook_id,name,color,position,deleted_at,created_at,updated_at)
+      VALUES (?, ?, '', '#638645', 0, ?, ?, ?)`,
+    note.notebookSectionId, ORPHAN_NOTEBOOK_ID, note.deletedAt ?? note.updatedAt, note.createdAt, note.updatedAt);
+    await db.runAsync('UPDATE notebook_sync SET synced_version = version WHERE kind = ? AND uuid = ?', 'notebook_section', note.notebookSectionId);
+  }
 }
 
 async function applyRemote(db: SQLiteDatabase, remote: RemoteNote, sent?: PendingNote): Promise<boolean> {
@@ -373,9 +386,10 @@ async function applyRemote(db: SQLiteDatabase, remote: RemoteNote, sent?: Pendin
   if (row && (remote.revision < row.remote_revision || (remote.revision === row.remote_revision && !sent))) return false;
   const local = row ? snapshot(row) : null;
   const base = sent?.note ?? (row?.base_json ? parseSyncNote(JSON.parse(row.base_json)) : null);
-  const incoming = await portableNoteRefs(db, remote.note);
+  const incoming = remote.note;
   const dirty = row && row.version > row.synced_version;
   const result = local && dirty ? mergeNotes(base, local, incoming) : { note: incoming, conflict: null };
+  await ensureNoteParents(db, result.note);
   if (result.conflict) {
     const uuid = await db.getFirstAsync<{ uuid: string }>(
       `SELECT lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' ||
@@ -392,13 +406,13 @@ async function applyRemote(db: SQLiteDatabase, remote: RemoteNote, sent?: Pendin
   }
   // Never propagate local filesystem/blob paths, and never erase the local image
   // merely because its portable representation is "default".
-  const background = row && /^(file:|blob:|local-image:)/.test(row.background) && result.note.background === 'default' && !result.note.sharedStyle?.color
-    ? row.background : result.note.sharedStyle?.color ?? (row && !result.note.sharedStyle
+  const sharedAppearance = hasSharedAppearance(result.note.sharedStyle) ? result.note.sharedStyle : undefined;
+  const background = row && /^(file:|blob:|local-image:)/.test(row.background) && result.note.background === 'default' && !sharedAppearance?.color
+    ? row.background : sharedAppearance?.color ?? (row && !sharedAppearance
       && portableBackground(row.background) !== row.background && result.note.background === 'default' ? row.background : result.note.background);
   const changed = !local || JSON.stringify(local) !== JSON.stringify(result.note) || !!result.conflict;
   if (!local || JSON.stringify(local) !== JSON.stringify(result.note)) await writeNote(db, result.note, background, row?.items_json);
-  // The base is the portable form actually stored locally. Dropping an unreachable
-  // foreign key is not a local edit and must not push that loss back to the server.
+  // The base is the form actually stored locally; hidden placeholders are not edits.
   const clean = JSON.stringify(result.note) === JSON.stringify(incoming);
   await db.runAsync(
     `UPDATE note_sync SET remote_revision = ?, base_json = ?,

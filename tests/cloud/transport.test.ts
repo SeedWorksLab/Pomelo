@@ -1,6 +1,6 @@
 import { TextDecoder, TextEncoder } from 'node:util';
 import { fetch as expoFetch } from 'expo/fetch';
-import { cloudConfigured, cloudRequest, CloudHttpError } from '../../src/cloud/transport';
+import { cloudConfigured, cloudRequest, CloudHttpError, CloudOfflineError } from '../../src/cloud/transport';
 import { SEED_CLOUD_ORIGIN } from '../../src/cloud/network-policy';
 
 jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
@@ -84,6 +84,19 @@ it('surfaces the exact bounded server message from an HTTP error', async () => {
   expect(error).toBeInstanceOf(CloudHttpError);
   expect(error).toEqual(new CloudHttpError(400, 'Invalid note or revision'));
   expect((error as Error).message).not.toContain('secret');
+});
+
+it('wraps host resolution failures from either the fetch or the HTTP body', async () => {
+  fetchMock.mockRejectedValueOnce(new Error('Failed to resolve host proxy.internal: Temporary failure in name resolution'));
+  const fetchError = await request().catch((value: unknown) => value);
+  expect(fetchError).toBeInstanceOf(CloudOfflineError);
+  expect((fetchError as Error).message).not.toContain('proxy.internal');
+
+  const encoded = new TextEncoder().encode(JSON.stringify({ message: '400: Failed to resolve host seed.example.test' }));
+  fetchMock.mockResolvedValue(response([encoded], { ok: false, status: 400 }));
+  const httpError = await request().catch((value: unknown) => value);
+  expect(httpError).toBeInstanceOf(CloudOfflineError);
+  expect((httpError as Error).message).not.toContain('seed.example.test');
 });
 
 it('ignores oversized or malformed HTTP error bodies', async () => {

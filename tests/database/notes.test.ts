@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { MIGRATIONS } from '../../src/database/migrations';
-import { createNote, deleteNote, eraseTrashedNote, getNote, getNotes, moveNote, purgeExpiredTrash, setNoteFlag, setNoteTrashed, updateNote } from '../../src/database/notes';
+import { createNote, deleteNote, eraseTrashedNote, eraseTrashedNotes, getNote, getNotes, moveNote, purgeExpiredTrash, setNoteFlag, setNotesFlag, setNotesTrashed, setNoteTrashed, updateNote } from '../../src/database/notes';
 import { createLabel, getLabels } from '../../src/database/labels';
 import { defaultPreferences, loadPreferences, savePreferences } from '../../src/database/preferences';
 
@@ -65,6 +65,35 @@ it('restores trash to the original archive and removes expired or immediately de
   await eraseTrashedNote(other, db);
   expect(await getNotes('trash', '', 0, db)).toEqual([]);
   expect(sqlite.prepare('SELECT body FROM notes WHERE uuid = ?').get(other)).toMatchObject({ body: '' });
+});
+
+it('bulk-updates selected notes', async () => {
+  const a = await createNote({ title: 'A', body: '' }, db);
+  const b = await createNote({ title: 'B', body: '' }, db);
+  const c = await createNote({ title: 'C', body: '' }, db);
+
+  await setNotesFlag([a, b], 'pinned', true, db);
+  expect((await getNote(a, db))?.pinned).toBe(true);
+  expect((await getNote(b, db))?.pinned).toBe(true);
+  expect((await getNote(c, db))?.pinned).toBe(false);
+
+  await setNotesFlag([a, b], 'archived', true, db);
+  expect((await getNote(a, db))?.archived).toBe(true);
+  expect((await getNote(c, db))?.archived).toBe(false);
+
+  await setNotesTrashed([a, c], true, db);
+  expect((await getNotes('trash', '', 0, db)).map((note) => note.uuid).sort()).toEqual([a, c].sort());
+  expect((await getNotes(true, '', 0, db)).map((note) => note.uuid)).toEqual([b]);
+
+  await eraseTrashedNotes([a, c], db);
+  expect(await getNotes('trash', '', 0, db)).toEqual([]);
+  expect(sqlite.prepare('SELECT deleted_at FROM notes WHERE uuid = ?').get(a)).toMatchObject({ deleted_at: expect.any(String) });
+  expect(sqlite.prepare('SELECT body FROM notes WHERE uuid = ?').get(a)).toMatchObject({ body: '' });
+
+  await eraseTrashedNotes([a, c], db);
+  expect(await getNotes('trash', '', 0, db)).toEqual([]);
+  expect(sqlite.prepare('SELECT deleted_at FROM notes WHERE uuid = ?').get(a)).toMatchObject({ deleted_at: expect.any(String) });
+  expect(sqlite.prepare('SELECT body FROM notes WHERE uuid = ?').get(a)).toMatchObject({ body: '' });
 });
 
 it('persists appearance settings and validates restored values', async () => {

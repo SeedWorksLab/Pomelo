@@ -5,8 +5,8 @@ import { Portal } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme } from '../theme';
 
-export function NoteEditorFrame({ children, onClose, color, image, opacity = 0.14, lightIcons }: {
-  children: ReactNode; onClose: () => void; color?: string; image?: ImageSourcePropType; opacity?: number; lightIcons?: boolean;
+export function NoteEditorFrame({ children, onClose, color, image, opacity = 0.14, lightIcons, fullscreen = false }: {
+  children: ReactNode; onClose: () => void; color?: string; image?: ImageSourcePropType; opacity?: number; lightIcons?: boolean; fullscreen?: boolean;
 }) {
   const theme = useAppTheme();
   const { width, height } = useWindowDimensions();
@@ -24,11 +24,12 @@ export function NoteEditorFrame({ children, onClose, color, image, opacity = 0.1
     const inset = width < 600 ? theme.spacing[3] : theme.spacing[6];
     return <Modal transparent onRequestClose={onClose} accessibilityLabel="Note editor">
       <Portal.Host>
-        <View style={[styles.center, { padding: inset }]}>
-          <Pressable accessible={false} focusable={false} onPress={onClose}
-            style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.backdrop }]} />
-          <View style={[styles.sheet, { height: Math.min(560, height - 2 * inset),
-            borderRadius: theme.radii.xl, borderColor: theme.colors.outlineVariant, backgroundColor: surface }]}>
+        <View style={[styles.center, { padding: fullscreen ? 0 : inset }]}>
+          <Pressable accessible={false} focusable={false} disabled={fullscreen} onPress={onClose}
+            style={[StyleSheet.absoluteFill, { backgroundColor: fullscreen ? surface : theme.colors.backdrop }]} />
+          <View style={[styles.sheet, fullscreen
+            ? { height, maxWidth: '100%', borderRadius: 0, borderWidth: 0, backgroundColor: surface }
+            : { height: Math.min(560, height - 2 * inset), borderRadius: theme.radii.xl, borderColor: theme.colors.outlineVariant, backgroundColor: surface }]}>
             {wallpaper}
             {children}
           </View>
