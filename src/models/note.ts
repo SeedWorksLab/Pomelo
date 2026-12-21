@@ -50,13 +50,15 @@ export interface ChecklistItem { id: string; text: string; done: boolean; indent
 
 export type CanvasTool = 'pen' | 'marker' | 'eraser';
 export type CanvasPattern = 'plain' | 'grid-small' | 'grid-medium' | 'grid-large' | 'lined-small' | 'lined-medium' | 'lined-large' | 'dotted-small' | 'dotted-medium' | 'dotted-large';
+export type CanvasShapeKind = 'triangle' | 'circle' | 'square' | 'pentagon';
 export interface CanvasPoint { x: number; y: number; p: number }
 export interface CanvasStroke { id: string; tool: Exclude<CanvasTool, 'eraser'>; color: string; width: number; points: CanvasPoint[] }
 export interface CanvasTextBox { id: string; x: number; y: number; width: number; text: string; color: string; fontSize: number }
-export interface CanvasDoc { version: 1; strokes: CanvasStroke[]; texts: CanvasTextBox[]; pattern?: CanvasPattern }
+export interface CanvasShape { id: string; kind: CanvasShapeKind; x: number; y: number; width: number; height: number; color: string; strokeWidth: number }
+export interface CanvasDoc { version: 1; strokes: CanvasStroke[]; texts: CanvasTextBox[]; shapes?: CanvasShape[]; pattern?: CanvasPattern }
 
 export interface NotePreview extends Omit<Note, 'body'> {
   preview: string;
 }
 
-export const NOTE_LIMITS = { title: 200, body: 100_000, preview: 280, page: 40, canvasBytes: 400_000, canvasStrokes: 3_000, canvasPoints: 120_000, canvasTexts: 200 } as const;
+export const NOTE_LIMITS = { title: 200, body: 100_000, preview: 280, page: 40, canvasBytes: 400_000, canvasStrokes: 3_000, canvasPoints: 120_000, canvasTexts: 200, canvasShapes: 1_000 } as const;

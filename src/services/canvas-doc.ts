@@ -1,4 +1,4 @@
-import { NOTE_LIMITS, type CanvasDoc, type CanvasPattern, type CanvasPoint, type CanvasStroke, type CanvasTextBox, type NoteInput } from '../models/note';
+import { NOTE_LIMITS, type CanvasDoc, type CanvasPattern, type CanvasPoint, type CanvasShape, type CanvasShapeKind, type CanvasStroke, type CanvasTextBox, type NoteInput } from '../models/note';
 import { isTextColor } from './text-format';
 import { utf8ByteLength } from './text-bytes';
 
@@ -10,9 +10,15 @@ export const DEFAULT_TEXT_COLOR = '#2F332B';
 export const DEFAULT_TEXT_SIZE = 22;
 export const CANVAS_PATTERNS = ['plain', 'grid-small', 'grid-medium', 'grid-large', 'lined-small', 'lined-medium', 'lined-large', 'dotted-small', 'dotted-medium', 'dotted-large'] as const satisfies readonly CanvasPattern[];
 export const DEFAULT_CANVAS_PATTERN: CanvasPattern = 'grid-medium';
+export const CANVAS_SHAPE_KINDS = ['triangle', 'circle', 'square', 'pentagon'] as const satisfies readonly CanvasShapeKind[];
+export const DEFAULT_CANVAS_SHAPE: CanvasShapeKind = 'square';
 
 export function isCanvasPattern(value: unknown): value is CanvasPattern {
   return typeof value === 'string' && (CANVAS_PATTERNS as readonly string[]).includes(value);
+}
+
+export function isCanvasShapeKind(value: unknown): value is CanvasShapeKind {
+  return typeof value === 'string' && (CANVAS_SHAPE_KINDS as readonly string[]).includes(value);
 }
 
 export function canvasPattern(doc: CanvasDoc): CanvasPattern {
@@ -56,8 +62,10 @@ export function parseCanvasDoc(value: unknown): CanvasDoc {
   if (raw.pattern !== undefined && !isCanvasPattern(raw.pattern)) {
     throw new Error('Invalid canvas background.');
   }
+  if (raw.shapes !== undefined && !Array.isArray(raw.shapes)) throw new Error('Invalid canvas shape.');
   if (raw.strokes.length > NOTE_LIMITS.canvasStrokes) throw new Error('This drawing has too many strokes.');
   if (raw.texts.length > NOTE_LIMITS.canvasTexts) throw new Error('This drawing has too many text boxes.');
+  if (Array.isArray(raw.shapes) && raw.shapes.length > NOTE_LIMITS.canvasShapes) throw new Error('This drawing has too many shapes.');
   let pointCount = 0;
   const strokes: CanvasStroke[] = raw.strokes.map((stroke) => {
     if (!isRecord(stroke) || !validId(stroke.id) || (stroke.tool !== 'pen' && stroke.tool !== 'marker')
@@ -87,7 +95,24 @@ export function parseCanvasDoc(value: unknown): CanvasDoc {
     }
     return { id: box.id, x: round(box.x), y: round(box.y), width: round(box.width), text: box.text, color: box.color, fontSize: round(box.fontSize) };
   });
+  const shapes: CanvasShape[] = Array.isArray(raw.shapes) ? raw.shapes.map((shape) => {
+    if (!isRecord(shape) || !validId(shape.id) || !isCanvasShapeKind(shape.kind)
+      || typeof shape.color !== 'string' || !isTextColor(shape.color)
+      || typeof shape.x !== 'number' || typeof shape.y !== 'number'
+      || typeof shape.width !== 'number' || typeof shape.height !== 'number'
+      || typeof shape.strokeWidth !== 'number'
+      || !Number.isFinite(shape.x) || !Number.isFinite(shape.y)
+      || !Number.isFinite(shape.width) || !Number.isFinite(shape.height) || !Number.isFinite(shape.strokeWidth)
+      || Math.abs(shape.x) > 1_000_000 || Math.abs(shape.y) > 1_000_000
+      || shape.width < 1 || shape.width > 100_000 || shape.height < 1 || shape.height > 100_000
+      || shape.strokeWidth < 1 || shape.strokeWidth > 40) {
+      throw new Error('Invalid canvas shape.');
+    }
+    return { id: shape.id, kind: shape.kind, x: round(shape.x), y: round(shape.y), width: round(shape.width),
+      height: round(shape.height), color: shape.color, strokeWidth: round(shape.strokeWidth) };
+  }) : [];
   const doc: CanvasDoc = { version: 1 as const, strokes, texts };
+  if (shapes.length > 0) doc.shapes = shapes;
   if (isCanvasPattern(raw.pattern)) doc.pattern = raw.pattern;
   if (utf8ByteLength(JSON.stringify(doc)) > NOTE_LIMITS.canvasBytes) throw new Error('This drawing is too large to save.');
   return doc;
@@ -100,11 +125,11 @@ export function canvasBody(doc: CanvasDoc): string {
 export function canvasPreview(doc: CanvasDoc, limit = NOTE_LIMITS.preview): string {
   const text = canvasBody(doc);
   if (text) return text.slice(0, limit);
-  return doc.strokes.length ? 'Drawing' : '';
+  return doc.strokes.length > 0 || (doc.shapes?.length ?? 0) > 0 ? 'Drawing' : '';
 }
 
 export function hasCanvasContent(doc: CanvasDoc): boolean {
-  return doc.strokes.length > 0 || doc.texts.some((box) => box.text.trim().length > 0);
+  return doc.strokes.length > 0 || (doc.shapes?.length ?? 0) > 0 || doc.texts.some((box) => box.text.trim().length > 0);
 }
 
 export function safeCanvasDoc(value: unknown): CanvasDoc {
@@ -168,12 +193,45 @@ export function hitStroke(stroke: CanvasStroke, x: number, y: number, radius: nu
   return stroke.points.some((point) => Math.hypot(point.x - x, point.y - y) <= r);
 }
 
-function distanceToSegment(x: number, y: number, a: CanvasPoint, b: CanvasPoint): number {
+function distanceToSegment(x: number, y: number, a: { x: number; y: number }, b: { x: number; y: number }): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   if (dx === 0 && dy === 0) return Math.hypot(x - a.x, y - a.y);
   const t = clamp(((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy), 0, 1);
   return Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy));
+}
+
+export function shapePolygonPoints(kind: CanvasShapeKind, width: number, height: number): { x: number; y: number }[] {
+  const cx = width / 2;
+  const cy = height / 2;
+  if (kind === 'square') return [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: width, y: height }, { x: 0, y: height }];
+  if (kind === 'triangle') return [{ x: cx, y: 0 }, { x: width, y: height }, { x: 0, y: height }];
+  if (kind === 'circle') return [];
+  return Array.from({ length: 5 }, (_, index) => {
+    const angle = -Math.PI / 2 + index * 2 * Math.PI / 5;
+    return { x: cx + Math.cos(angle) * cx, y: cy + Math.sin(angle) * cy };
+  });
+}
+
+export function hitShape(shape: CanvasShape, x: number, y: number, radius: number): boolean {
+  const r = radius + shape.strokeWidth / 2;
+  if (x < shape.x - r || x > shape.x + shape.width + r || y < shape.y - r || y > shape.y + shape.height + r) return false;
+  if (shape.kind === 'circle') {
+    const cx = shape.x + shape.width / 2;
+    const cy = shape.y + shape.height / 2;
+    const rx = shape.width / 2;
+    const ry = shape.height / 2;
+    const outer = ((x - cx) / (rx + r)) ** 2 + ((y - cy) / (ry + r)) ** 2 <= 1;
+    if (!outer) return false;
+    if (rx <= r || ry <= r) return true;
+    return ((x - cx) / (rx - r)) ** 2 + ((y - cy) / (ry - r)) ** 2 >= 1;
+  }
+  const points = shapePolygonPoints(shape.kind, shape.width, shape.height)
+    .map((point) => ({ x: point.x + shape.x, y: point.y + shape.y }));
+  for (let index = 0; index < points.length; index++) {
+    if (distanceToSegment(x, y, points[index], points[(index + 1) % points.length]) <= r) return true;
+  }
+  return false;
 }
 
 export function gridStep(scale: number, pattern: CanvasPattern = DEFAULT_CANVAS_PATTERN): number {
@@ -186,4 +244,8 @@ export function gridStep(scale: number, pattern: CanvasPattern = DEFAULT_CANVAS_
 
 export function makeStrokeId(): string {
   return `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function makeShapeId(): string {
+  return `sh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }

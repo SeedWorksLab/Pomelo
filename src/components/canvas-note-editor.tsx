@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
-import Svg, { Circle, G, Path, Rect, Line } from 'react-native-svg';
+import Svg, { Circle, Ellipse, G, Path, Polygon, Rect, Line } from 'react-native-svg';
 import { Button, IconButton, Text, TextInput } from 'react-native-paper';
 import { NOTE_LIMITS } from '../models/note';
 import { useAppTheme } from '../theme';
 import { useLanguage } from '../theme/language';
-import type { CanvasDoc, CanvasPattern, CanvasPoint, CanvasStroke } from '../models/note';
-import { CANVAS_COLORS, CANVAS_PATTERNS, CANVAS_WIDTHS, DEFAULT_CANVAS_COLOR, DEFAULT_CANVAS_WIDTH, canvasPattern, gridStep, hitStroke, makeStrokeId, simplifyPoints } from '../services/canvas-doc';
+import type { CanvasDoc, CanvasPattern, CanvasPoint, CanvasShape, CanvasShapeKind, CanvasStroke } from '../models/note';
+import { CANVAS_COLORS, CANVAS_PATTERNS, CANVAS_SHAPE_KINDS, CANVAS_WIDTHS, DEFAULT_CANVAS_COLOR, DEFAULT_CANVAS_SHAPE, DEFAULT_CANVAS_WIDTH, canvasPattern, gridStep, hitShape, hitStroke, makeShapeId, makeStrokeId, shapePolygonPoints, simplifyPoints } from '../services/canvas-doc';
 
-type Tool = 'pan' | 'pen' | 'marker' | 'eraser' | 'text';
+type Tool = 'pan' | 'pen' | 'marker' | 'eraser' | 'text' | 'shape';
 type ToolGroup = 'tools' | 'colors' | 'sizes' | 'background';
 
 interface Props {
@@ -61,9 +61,12 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
   const [width, setWidth] = useState<number>(DEFAULT_CANVAS_WIDTH);
   const [drawWithTouch, setDrawWithTouch] = useState(false);
   const [openGroup, setOpenGroup] = useState<ToolGroup | null>(null);
+  const [shapeKind, setShapeKind] = useState<CanvasShapeKind>(DEFAULT_CANVAS_SHAPE);
   const [activeStroke, setActiveStroke] = useState<CanvasStroke | null>(null);
+  const [activeShape, setActiveShape] = useState<CanvasShape | null>(null);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [layout, setLayout] = useState({ width: 0, height: 0 });
+  const textInputRef = useRef<{ focus: () => void } | null>(null);
   const pointers = useRef(new Map<number, ActivePointer>());
   const panStart = useRef<{ viewport: Viewport; pointers: { id: number; x: number; y: number }[]; distance?: number; center?: { x: number; y: number } } | null>(null);
   const drawingPointer = useRef<number | null>(null);
@@ -72,6 +75,9 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
   const latestViewportRef = useRef(viewport);
   useEffect(() => { latestDocRef.current = doc; }, [doc]);
   useEffect(() => { latestViewportRef.current = viewport; }, [viewport]);
+  useEffect(() => {
+    if (!readOnly && selectedTextId) textInputRef.current?.focus();
+  }, [readOnly, selectedTextId]);
 
   const selectedText = doc.texts.find((box) => box.id === selectedTextId) ?? null;
 
@@ -90,6 +96,8 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
   }
 
   const activeStrokeRef = useRef<CanvasStroke | null>(null);
+  const activeShapeRef = useRef<CanvasShape | null>(null);
+  const shapeOriginRef = useRef<{ x: number; y: number } | null>(null);
 
   function beginStroke(pointerId: number, sx: number, sy: number) {
     const p = safePoint(sx, sy);
@@ -97,6 +105,8 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
     const stroke: CanvasStroke = { id: makeStrokeId(), tool: tool === 'marker' ? 'marker' : 'pen', color, width: tool === 'marker' ? Math.max(width, 8) : width,
       points: [p] };
     drawingPointer.current = pointerId;
+    activeShapeRef.current = null;
+    setActiveShape(null);
     activeStrokeRef.current = stroke;
     setActiveStroke(stroke);
   }
@@ -125,6 +135,47 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
     onChange(next);
   }
 
+  function beginShape(pointerId: number, sx: number, sy: number) {
+    const p = safePoint(sx, sy);
+    if (!p) return;
+    const shape: CanvasShape = { id: makeShapeId(), kind: shapeKind, x: p.x, y: p.y, width: 1, height: 1, color, strokeWidth: width };
+    drawingPointer.current = pointerId;
+    shapeOriginRef.current = { x: p.x, y: p.y };
+    activeStrokeRef.current = null;
+    setActiveStroke(null);
+    activeShapeRef.current = shape;
+    setActiveShape(shape);
+  }
+
+  function updateShape(sx: number, sy: number) {
+    const current = activeShapeRef.current;
+    const origin = shapeOriginRef.current;
+    if (!current || !origin) return;
+    const point = safePoint(sx, sy);
+    if (!point) return;
+    const endX = Math.min(100_000, Math.max(-100_000, point.x));
+    const endY = Math.min(100_000, Math.max(-100_000, point.y));
+    const next: CanvasShape = {
+      ...current,
+      x: Math.min(origin.x, endX),
+      y: Math.min(origin.y, endY),
+      width: Math.max(1, Math.round(Math.abs(endX - origin.x) * 10) / 10),
+      height: Math.max(1, Math.round(Math.abs(endY - origin.y) * 10) / 10),
+    };
+    activeShapeRef.current = next;
+    setActiveShape(next);
+  }
+
+  function finishShape() {
+    const current = activeShapeRef.current;
+    activeShapeRef.current = null;
+    shapeOriginRef.current = null;
+    drawingPointer.current = null;
+    setActiveShape(null);
+    if (!current || current.width < 4 || current.height < 4) return;
+    onChange({ ...latestDocRef.current, shapes: [...(latestDocRef.current.shapes ?? []), current] });
+  }
+
   const [erasedIds, setErasedIds] = useState<Set<string>>(new Set());
   const erasedRef = useRef<Set<string>>(new Set());
   function eraseAt(sx: number, sy: number) {
@@ -136,11 +187,16 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
       if (next.has(stroke.id)) continue;
       if (hitStroke(stroke, p.x, p.y, radius)) { next.add(stroke.id); changed = true; }
     }
+    for (const shape of latestDocRef.current.shapes ?? []) {
+      if (next.has(shape.id)) continue;
+      if (hitShape(shape, p.x, p.y, radius)) { next.add(shape.id); changed = true; }
+    }
     if (changed) { erasedRef.current = next; setErasedIds(new Set(next)); }
   }
   function commitErase() {
     if (erasedRef.current.size === 0) return;
-    const nextDoc = { ...latestDocRef.current, strokes: latestDocRef.current.strokes.filter((s) => !erasedRef.current.has(s.id)) };
+    const nextDoc: CanvasDoc = { ...latestDocRef.current, strokes: latestDocRef.current.strokes.filter((s) => !erasedRef.current.has(s.id)) };
+    if (latestDocRef.current.shapes) nextDoc.shapes = latestDocRef.current.shapes.filter((shape) => !erasedRef.current.has(shape.id));
     erasedRef.current = new Set();
     setErasedIds(new Set());
     onChange(nextDoc);
@@ -202,14 +258,14 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
     const ids = [...pointers.current.keys()];
     if (ids.length >= 2) {
       // cancel drawing and start gesture
-      if (drawingPointer.current !== null) { setActiveStroke(null); drawingPointer.current = null; }
+      if (drawingPointer.current !== null) { setActiveStroke(null); setActiveShape(null); activeStrokeRef.current = null; activeShapeRef.current = null; shapeOriginRef.current = null; drawingPointer.current = null; }
       const pts = ids.slice(0, 2).map((pid) => ({ id: pid, ...(pointers.current.get(pid)!) }));
       panStart.current = { viewport: latestViewportRef.current, pointers: pts, distance: dist(pts[0], pts[1]), center: { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 } };
       return;
     }
 
     const isPen = type === 'pen';
-    const canDraw = !readOnly && (tool === 'pen' || tool === 'marker' || tool === 'eraser' || tool === 'text');
+    const canDraw = !readOnly && (tool === 'pen' || tool === 'marker' || tool === 'eraser' || tool === 'text' || tool === 'shape');
     const shouldDraw = canDraw && (isPen || type === 'mouse' || (type === 'touch' && drawWithTouch));
     // On web mouse/pen, default to drawing when a drawing tool is selected.
     if (tool === 'text' && shouldDraw) {
@@ -220,6 +276,10 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
     if (tool === 'eraser' && shouldDraw) {
       drawingPointer.current = id;
       eraseAt(pt.x, pt.y);
+      return;
+    }
+    if (tool === 'shape' && shouldDraw) {
+      beginShape(id, pt.x, pt.y);
       return;
     }
     if (shouldDraw && (tool === 'pen' || tool === 'marker')) {
@@ -242,6 +302,7 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
     pointers.current.set(id, { ...existing, x: pt.x, y: pt.y });
     if (drawingPointer.current === id) {
       if (tool === 'eraser') { eraseAt(pt.x, pt.y); return; }
+      if (tool === 'shape') { updateShape(pt.x, pt.y); return; }
       appendPoint(pt.x, pt.y);
       return;
     }
@@ -275,6 +336,7 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
     pointers.current.delete(id);
     if (drawingPointer.current === id) {
       if (tool === 'eraser') { drawingPointer.current = null; commitErase(); return; }
+      if (tool === 'shape') { finishShape(); return; }
       finishStroke();
     }
     if (pointers.current.size === 0) panStart.current = null;
@@ -319,6 +381,14 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
       setOpenGroup(active ? null : group);
     }, active);
   };
+  const renderShape = (shape: CanvasShape, key: string) => {
+    if (shape.kind === 'circle') return <Ellipse key={key} cx={shape.x + shape.width / 2} cy={shape.y + shape.height / 2}
+      rx={shape.width / 2} ry={shape.height / 2} stroke={shape.color} strokeWidth={shape.strokeWidth} fill="none" />;
+    const points = shapePolygonPoints(shape.kind, shape.width, shape.height)
+      .map((point) => `${point.x + shape.x},${point.y + shape.y}`).join(' ');
+    return <Polygon key={key} points={points} stroke={shape.color} strokeWidth={shape.strokeWidth} fill="none"
+      strokeLinejoin="round" />;
+  };
 
   return <View style={styles.root}>
     <View style={[styles.canvasWrap, { borderColor: theme.colors.outlineVariant }, Platform.OS === 'web' ? ({ touchAction: 'none' } as any) : null]} onLayout={onLayout}
@@ -347,6 +417,8 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
             opacity={stroke.tool === 'marker' ? 0.45 : 1} />)}
           {activeStroke ? <Path d={toPath(activeStroke.points)} stroke={activeStroke.color} strokeWidth={activeStroke.width}
             fill="none" strokeLinecap="round" strokeLinejoin="round" opacity={activeStroke.tool === 'marker' ? 0.45 : 1} /> : null}
+          {(doc.shapes ?? []).filter((shape) => !erasedIds.has(shape.id)).map((shape) => renderShape(shape, shape.id))}
+          {activeShape && renderShape(activeShape, 'active')}
           {doc.texts.map((box) => <G key={box.id}>
             {selectedTextId === box.id ? <Rect x={box.x - 4} y={box.y - 4} width={box.width + 8} height={Math.max(28, box.fontSize + 10)} fill="transparent" stroke={theme.colors.primary} strokeDasharray="4 3" /> : null}
           </G>)}
@@ -375,7 +447,7 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
     </View>
     {!readOnly && selectedText && <View style={[styles.textEditor, styles.floatingEditor, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]}>
       <IconButton icon="close" accessibilityLabel={t('closeTextEditor')} onPress={() => setSelectedTextId(null)} />
-      <TextInput mode="outlined" label={t('canvasText')} value={selectedText.text} onChangeText={updateSelectedText}
+      <TextInput ref={textInputRef} mode="outlined" label={t('canvasText')} value={selectedText.text} onChangeText={updateSelectedText}
         style={{ flex: 1 }} />
       <IconButton icon="delete-outline" accessibilityLabel={t('delete')} onPress={() => {
         onChange({ ...latestDocRef.current, texts: latestDocRef.current.texts.filter((box) => box.id !== selectedText.id) });
@@ -411,9 +483,15 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
       </View>
       {!readOnly && openGroup === 'tools' && <ScrollView horizontal keyboardShouldPersistTaps="always" style={styles.optionsBar} contentContainerStyle={styles.optionsContent}>
         <Text variant="labelSmall" style={[styles.optionsLabel, { color: theme.colors.onSurfaceVariant }]}>{t('canvasTools')}</Text>
-        {(['pan', 'pen', 'marker', 'eraser', 'text'] as Tool[]).map((value) =>
-          toolButton(value === 'pan' ? 'hand-back-right-outline' : value === 'pen' ? 'fountain-pen-tip' : value === 'marker' ? 'marker' : value === 'eraser' ? 'eraser' : 'format-text',
-            value, () => setTool(value), tool === value))}
+        {(['pan', 'pen', 'marker', 'eraser', 'text', 'shape'] as Tool[]).map((value) =>
+          toolButton(value === 'pan' ? 'hand-back-right-outline' : value === 'pen' ? 'fountain-pen-tip' : value === 'marker' ? 'marker'
+            : value === 'eraser' ? 'eraser' : value === 'text' ? 'format-text' : 'shape-outline',
+          value === 'shape' ? t('canvasShape') : value, () => setTool(value), tool === value))}
+        {tool === 'shape' && <>
+          <Text variant="labelSmall" style={[styles.optionsLabel, { color: theme.colors.onSurfaceVariant }]}>{t('canvasShapeKind')}</Text>
+          {CANVAS_SHAPE_KINDS.map((kind) => <Button key={kind} compact mode={shapeKind === kind ? 'contained' : 'outlined'}
+            onPress={() => setShapeKind(kind)}>{t(`canvasShape_${kind}`)}</Button>)}
+        </>}
       </ScrollView>}
       {!readOnly && openGroup === 'colors' && <ScrollView horizontal keyboardShouldPersistTaps="always" style={styles.optionsBar} contentContainerStyle={styles.optionsContent}>
         <Text variant="labelSmall" style={[styles.optionsLabel, { color: theme.colors.onSurfaceVariant }]}>{t('canvasColors')}</Text>
