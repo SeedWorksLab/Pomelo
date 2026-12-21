@@ -49,10 +49,11 @@ export type NoteFormats = Record<string, TextFormat>;
 export interface ChecklistItem { id: string; text: string; done: boolean; indented?: boolean }
 
 export type CanvasTool = 'pen' | 'marker' | 'eraser';
+export type CanvasPattern = 'plain' | 'grid-small' | 'grid-medium' | 'grid-large' | 'lined-small' | 'lined-medium' | 'lined-large' | 'dotted-small' | 'dotted-medium' | 'dotted-large';
 export interface CanvasPoint { x: number; y: number; p: number }
 export interface CanvasStroke { id: string; tool: Exclude<CanvasTool, 'eraser'>; color: string; width: number; points: CanvasPoint[] }
 export interface CanvasTextBox { id: string; x: number; y: number; width: number; text: string; color: string; fontSize: number }
-export interface CanvasDoc { version: 1; strokes: CanvasStroke[]; texts: CanvasTextBox[] }
+export interface CanvasDoc { version: 1; strokes: CanvasStroke[]; texts: CanvasTextBox[]; pattern?: CanvasPattern }
 
 export interface NotePreview extends Omit<Note, 'body'> {
   preview: string;

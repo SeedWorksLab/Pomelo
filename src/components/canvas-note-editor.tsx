@@ -1,18 +1,37 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
-import Svg, { G, Path, Rect, Line } from 'react-native-svg';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import Svg, { Circle, G, Path, Rect, Line } from 'react-native-svg';
 import { Button, IconButton, Text, TextInput } from 'react-native-paper';
+import { NOTE_LIMITS } from '../models/note';
 import { useAppTheme } from '../theme';
 import { useLanguage } from '../theme/language';
-import type { CanvasDoc, CanvasPoint, CanvasStroke } from '../models/note';
-import { CANVAS_COLORS, CANVAS_WIDTHS, DEFAULT_CANVAS_COLOR, DEFAULT_CANVAS_WIDTH, gridStep, hitStroke, makeStrokeId, simplifyPoints } from '../services/canvas-doc';
+import type { CanvasDoc, CanvasPattern, CanvasPoint, CanvasStroke } from '../models/note';
+import { CANVAS_COLORS, CANVAS_PATTERNS, CANVAS_WIDTHS, DEFAULT_CANVAS_COLOR, DEFAULT_CANVAS_WIDTH, canvasPattern, gridStep, hitStroke, makeStrokeId, simplifyPoints } from '../services/canvas-doc';
 
 type Tool = 'pan' | 'pen' | 'marker' | 'eraser' | 'text';
+type ToolGroup = 'tools' | 'colors' | 'sizes' | 'background';
 
 interface Props {
   doc: CanvasDoc;
   disabled?: boolean;
   onChange: (doc: CanvasDoc) => void;
+  title?: string;
+  ink?: string;
+  hint?: string;
+  onTitleChange?: (title: string) => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  labelName?: string;
+  onLabel?: () => void;
+  onMore?: () => void;
+  backgroundValue?: string;
+  onBackgroundColor?: (color: string | null) => void;
+  onBackgroundImage?: () => void;
+  backgroundActive?: boolean;
+  onBackgroundToggle?: () => void;
+  backgroundPicker?: ReactNode;
 }
 
 interface Viewport { x: number; y: number; scale: number }
@@ -31,7 +50,8 @@ function dist(a: { x: number; y: number }, b: { x: number; y: number }) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-export function CanvasNoteEditor({ doc, disabled, onChange }: Props) {
+export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hint, onTitleChange, canUndo, canRedo, onUndo, onRedo, labelName, onLabel, onMore,
+  backgroundValue, onBackgroundColor, onBackgroundImage, backgroundActive, onBackgroundToggle, backgroundPicker }: Props) {
   const theme = useAppTheme();
   const { t } = useLanguage();
   const readOnly = !!disabled;
@@ -40,6 +60,7 @@ export function CanvasNoteEditor({ doc, disabled, onChange }: Props) {
   const [color, setColor] = useState<string>(DEFAULT_CANVAS_COLOR);
   const [width, setWidth] = useState<number>(DEFAULT_CANVAS_WIDTH);
   const [drawWithTouch, setDrawWithTouch] = useState(false);
+  const [openGroup, setOpenGroup] = useState<ToolGroup | null>(null);
   const [activeStroke, setActiveStroke] = useState<CanvasStroke | null>(null);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [layout, setLayout] = useState({ width: 0, height: 0 });
@@ -100,7 +121,7 @@ export function CanvasNoteEditor({ doc, disabled, onChange }: Props) {
     if (!current) return;
     const points = simplifyPoints(current.points, 1.2);
     if (points.length < 1) return;
-    const next: CanvasDoc = { version: 1, strokes: [...latestDocRef.current.strokes, { ...current, points }], texts: latestDocRef.current.texts };
+    const next: CanvasDoc = { ...latestDocRef.current, version: 1, strokes: [...latestDocRef.current.strokes, { ...current, points }] };
     onChange(next);
   }
 
@@ -264,41 +285,43 @@ export function CanvasNoteEditor({ doc, disabled, onChange }: Props) {
     }
   }
 
-  const grid = useMemo(() => {
-    const size = gridStep(viewport.scale);
+  const pattern = canvasPattern(doc);
+  const setPattern = (nextPattern: CanvasPattern) => {
+    if (readOnly) return;
+    onChange({ ...latestDocRef.current, pattern: nextPattern });
+  };
+  const background = useMemo(() => {
+    if (pattern === 'plain') return null;
+    const size = gridStep(viewport.scale, pattern);
     const ox = ((viewport.x % size) + size) % size;
     const oy = ((viewport.y % size) + size) % size;
     const lines: { key: string; x1: number; y1: number; x2: number; y2: number }[] = [];
-    for (let x = ox; x < layout.width; x += size) lines.push({ key: `vx${x}`, x1: x, y1: 0, x2: x, y2: layout.height });
-    for (let y = oy; y < layout.height; y += size) lines.push({ key: `hy${y}`, x1: 0, y1: y, x2: layout.width, y2: y });
-    return lines;
-  }, [viewport.x, viewport.y, viewport.scale, layout.width, layout.height]);
+    const dots: { key: string; cx: number; cy: number }[] = [];
+    if (pattern.startsWith('grid-')) {
+      for (let x = ox; x < layout.width; x += size) lines.push({ key: `vx${x}`, x1: x, y1: 0, x2: x, y2: layout.height });
+      for (let y = oy; y < layout.height; y += size) lines.push({ key: `hy${y}`, x1: 0, y1: y, x2: layout.width, y2: y });
+    } else if (pattern.startsWith('lined-')) {
+      for (let y = oy; y < layout.height; y += size) lines.push({ key: `hy${y}`, x1: 0, y1: y, x2: layout.width, y2: y });
+    } else {
+      for (let x = ox; x < layout.width; x += size) for (let y = oy; y < layout.height; y += size) dots.push({ key: `d${x}-${y}`, cx: x, cy: y });
+    }
+    return { lines, dots };
+  }, [pattern, viewport.x, viewport.y, viewport.scale, layout.width, layout.height]);
 
+
+  const toolButton = (icon: string, label: string, onPress: () => void, selected = false, buttonDisabled = false) =>
+    <IconButton key={label} icon={icon} size={18} mode={selected ? 'contained' : 'outlined'}
+      accessibilityLabel={label} accessibilityState={{ selected, disabled: buttonDisabled }} disabled={buttonDisabled} onPress={onPress} />;
+  const groupButton = (group: ToolGroup, icon: string, label: string) => {
+    const active = openGroup === group;
+    return toolButton(icon, label, () => {
+      if (backgroundActive) onBackgroundToggle?.();
+      setOpenGroup(active ? null : group);
+    }, active);
+  };
 
   return <View style={styles.root}>
-    {!readOnly && <View style={styles.toolbar}>
-      <View style={styles.toolRow}>
-        {(['pan', 'pen', 'marker', 'eraser', 'text'] as Tool[]).map((value) => (
-          <IconButton key={value} mode={tool === value ? 'contained' : 'outlined'} size={18}
-            icon={value === 'pan' ? 'hand-back-right-outline' : value === 'pen' ? 'fountain-pen-tip' : value === 'marker' ? 'marker' : value === 'eraser' ? 'eraser' : 'format-text'}
-            accessibilityLabel={value} selected={tool === value} onPress={() => setTool(value)} />
-        ))}
-      </View>
-      <View style={styles.toolRow}>
-        {CANVAS_COLORS.map((c) => <IconButton key={c} icon={color === c ? 'check-circle' : 'circle'}
-          iconColor={c} containerColor={color === c ? theme.colors.primaryContainer : undefined}
-          accessibilityLabel={`Color ${c}`} onPress={() => setColor(c)} />)}
-      </View>
-      <View style={styles.toolRow}>
-        {CANVAS_WIDTHS.map((w) => <Button key={w} compact mode={width === w ? 'contained' : 'outlined'}
-          onPress={() => setWidth(w)}>{w}</Button>)}
-        <Button compact mode={drawWithTouch ? 'contained' : 'outlined'} onPress={() => setDrawWithTouch((v) => !v)}>
-          {drawWithTouch ? t('drawWithTouchOn') : t('drawWithTouchOff')}
-        </Button>
-      </View>
-    </View>}
-    {readOnly && <Text style={{ paddingHorizontal: 12, paddingVertical: 6, color: theme.colors.onSurfaceVariant }}>{t('canvasReadOnly')}</Text>}
-    <View style={[styles.canvasWrap, { borderColor: theme.colors.outlineVariant, backgroundColor: theme.colors.surface }, Platform.OS === 'web' ? ({ touchAction: 'none' } as any) : null]} onLayout={onLayout}
+    <View style={[styles.canvasWrap, { borderColor: theme.colors.outlineVariant }, Platform.OS === 'web' ? ({ touchAction: 'none' } as any) : null]} onLayout={onLayout}
       {...({
         onPointerDown: (e: any) => handlePointerDown(e, true),
         onPointerMove: (e: any) => handlePointerMove(e, true),
@@ -314,9 +337,10 @@ export function CanvasNoteEditor({ doc, disabled, onChange }: Props) {
       onResponderTerminate={(e) => { if (Platform.OS !== 'web') handlePointerUp(e, false); }}>
       <Svg width={layout.width} height={layout.height}>
         <Rect x={0} y={0} width={layout.width} height={layout.height} fill="transparent" />
-        <G>
-          {grid.map((line) => <Line key={line.key} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke={theme.colors.outlineVariant} strokeWidth={1} opacity={0.5} />)}
-        </G>
+        {background && <G>
+          {background.lines.map((line) => <Line key={line.key} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke={theme.colors.outlineVariant} strokeWidth={1} opacity={0.5} />)}
+          {background.dots.map((dot) => <Circle key={dot.key} cx={dot.cx} cy={dot.cy} r={1.2} fill={theme.colors.outlineVariant} opacity={0.7} />)}
+        </G>}
         <G transform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.scale})`}>
           {doc.strokes.filter((stroke) => !erasedIds.has(stroke.id)).map((stroke) => <Path key={stroke.id} d={toPath(stroke.points)} stroke={stroke.color}
             strokeWidth={stroke.width} fill="none" strokeLinecap="round" strokeLinejoin="round"
@@ -349,7 +373,8 @@ export function CanvasNoteEditor({ doc, disabled, onChange }: Props) {
         })}
       </View>}
     </View>
-    {!readOnly && selectedText && <View style={styles.textEditor}>
+    {!readOnly && selectedText && <View style={[styles.textEditor, styles.floatingEditor, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]}>
+      <IconButton icon="close" accessibilityLabel={t('closeTextEditor')} onPress={() => setSelectedTextId(null)} />
       <TextInput mode="outlined" label={t('canvasText')} value={selectedText.text} onChangeText={updateSelectedText}
         style={{ flex: 1 }} />
       <IconButton icon="delete-outline" accessibilityLabel={t('delete')} onPress={() => {
@@ -357,20 +382,83 @@ export function CanvasNoteEditor({ doc, disabled, onChange }: Props) {
         setSelectedTextId(null);
       }} />
     </View>}
-    <View style={styles.statusRow}>
-      <Text variant="labelSmall" style={{ color: theme.colors.onSurfaceVariant }}>
-        {readOnly ? t('canvasReadOnlyHint') : t('canvasHint')}
-      </Text>
-      <Text variant="labelSmall" style={{ color: theme.colors.onSurfaceVariant }}>{Math.round(viewport.scale * 100)}%</Text>
+    <View style={[styles.toolbar, styles.overlayBar, { backgroundColor: theme.colors.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.outlineVariant }]} pointerEvents="box-none">
+      <TextInput value={title} onChangeText={(value) => onTitleChange?.(value)}
+        placeholder={t('title')} placeholderTextColor={hint ?? theme.colors.onSurfaceVariant}
+        accessibilityLabel={t('title')} underlineColorAndroid="transparent" maxLength={NOTE_LIMITS.title}
+        editable={!readOnly && !!onTitleChange}
+        style={[styles.canvasTitle, theme.fonts.headlineSmall, { color: ink ?? theme.colors.onSurface }]} />
+      <View style={styles.toolRow}>
+        {!readOnly && <>
+          {groupButton('tools', 'gesture-tap-hold', t('canvasTools'))}
+          {groupButton('colors', 'palette-outline', t('canvasColors'))}
+          {groupButton('sizes', 'circle-small', t('canvasSizes'))}
+          {groupButton('background', 'grid-outline', t('canvasBackground'))}
+        </>}
+        {onBackgroundToggle && toolButton('format-palette', t('noteBackground'), () => {
+          setOpenGroup(null);
+          onBackgroundToggle();
+        }, !!backgroundActive, readOnly)}
+        {onLabel && toolButton('label-outline', labelName ? `${t('label')}: ${labelName}` : t('chooseLabel'), () => {
+          setOpenGroup(null);
+          onLabel();
+        }, !!labelName, readOnly)}
+        {readOnly && <Text variant="labelSmall" style={{ color: theme.colors.onSurfaceVariant }}>{t('canvasReadOnly')}</Text>}
+        <View style={styles.fill} />
+        {onUndo && toolButton('undo', t('undo'), onUndo, !!canUndo, readOnly || !canUndo)}
+        {onRedo && toolButton('redo', t('redo'), onRedo, !!canRedo, readOnly || !canRedo)}
+        {onMore && toolButton('dots-vertical', t('moreOptions'), onMore, false, readOnly)}
+      </View>
+      {!readOnly && openGroup === 'tools' && <ScrollView horizontal keyboardShouldPersistTaps="always" style={styles.optionsBar} contentContainerStyle={styles.optionsContent}>
+        <Text variant="labelSmall" style={[styles.optionsLabel, { color: theme.colors.onSurfaceVariant }]}>{t('canvasTools')}</Text>
+        {(['pan', 'pen', 'marker', 'eraser', 'text'] as Tool[]).map((value) =>
+          toolButton(value === 'pan' ? 'hand-back-right-outline' : value === 'pen' ? 'fountain-pen-tip' : value === 'marker' ? 'marker' : value === 'eraser' ? 'eraser' : 'format-text',
+            value, () => setTool(value), tool === value))}
+      </ScrollView>}
+      {!readOnly && openGroup === 'colors' && <ScrollView horizontal keyboardShouldPersistTaps="always" style={styles.optionsBar} contentContainerStyle={styles.optionsContent}>
+        <Text variant="labelSmall" style={[styles.optionsLabel, { color: theme.colors.onSurfaceVariant }]}>{t('canvasColors')}</Text>
+        {CANVAS_COLORS.map((c) => <IconButton key={c} icon={color === c ? 'check-circle' : 'circle'}
+          iconColor={c} containerColor={color === c ? theme.colors.primaryContainer : undefined}
+          accessibilityLabel={`Color ${c}`} selected={color === c} onPress={() => setColor(c)} />)}
+      </ScrollView>}
+      {!readOnly && openGroup === 'sizes' && <ScrollView horizontal keyboardShouldPersistTaps="always" style={styles.optionsBar} contentContainerStyle={styles.optionsContent}>
+        <Text variant="labelSmall" style={[styles.optionsLabel, { color: theme.colors.onSurfaceVariant }]}>{t('canvasSizes')}</Text>
+        {CANVAS_WIDTHS.map((w) => <Button key={w} compact mode={width === w ? 'contained' : 'outlined'}
+          onPress={() => setWidth(w)}>{w}</Button>)}
+        <Button compact mode={drawWithTouch ? 'contained' : 'outlined'} onPress={() => setDrawWithTouch((v) => !v)}>
+          {drawWithTouch ? t('drawWithTouchOn') : t('drawWithTouchOff')}
+        </Button>
+      </ScrollView>}
+      {!readOnly && openGroup === 'background' && <ScrollView horizontal keyboardShouldPersistTaps="always" style={styles.optionsBar} contentContainerStyle={styles.optionsContent}>
+        <Text variant="labelSmall" style={[styles.optionsLabel, { color: theme.colors.onSurfaceVariant }]}>{t('canvasBackground')}</Text>
+        {CANVAS_PATTERNS.map((value) => <Button key={value} compact mode={pattern === value ? 'contained' : 'outlined'}
+          onPress={() => setPattern(value)}>{t(`canvasBg_${value}`)}</Button>)}
+        {onBackgroundColor && <Button compact onPress={() => onBackgroundColor(backgroundValue && /^#[0-9A-Fa-f]{6}$/.test(backgroundValue) ? backgroundValue : null)}>{t('canvasPaperColor')}</Button>}
+        {onBackgroundImage && <Button compact onPress={onBackgroundImage} icon="image-plus">{t('canvasPaperImage')}</Button>}
+      </ScrollView>}
+      {backgroundActive && backgroundPicker && <View style={[styles.backgroundPicker, { borderTopColor: theme.colors.outlineVariant }]}>
+        {backgroundPicker}
+      </View>}
     </View>
+    {!selectedText && <View pointerEvents="none" style={[styles.zoomBadge, { backgroundColor: theme.colors.surfaceVariant }]}>
+      <Text variant="labelSmall" style={{ color: theme.colors.onSurfaceVariant }}>{Math.round(viewport.scale * 100)}%</Text>
+    </View>}
   </View>;
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, minHeight: 320 },
-  toolbar: { gap: 4, paddingHorizontal: 8, paddingBottom: 4 },
+  root: { flex: 1 },
+  toolbar: { gap: 4, paddingHorizontal: 8, paddingVertical: 4 },
+  overlayBar: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 3 },
+  fill: { flex: 1 },
+  optionsBar: { paddingTop: 4 },
+  optionsContent: { flexDirection: 'row', alignItems: 'center' },
   toolRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' },
-  canvasWrap: { flex: 1, minHeight: 320, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, overflow: 'hidden' },
+  canvasWrap: { flex: 1, overflow: 'hidden' },
   textEditor: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 8 },
-  statusRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 8, paddingVertical: 6 },
+  floatingEditor: { position: 'absolute', left: 8, right: 8, bottom: 8, zIndex: 4, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12 },
+  backgroundPicker: { borderTopWidth: StyleSheet.hairlineWidth },
+  optionsLabel: { paddingHorizontal: 8 },
+  canvasTitle: { alignSelf: 'flex-start', width: '100%', maxWidth: 420, paddingVertical: 4, outlineWidth: 0 },
+  zoomBadge: { position: 'absolute', right: 12, bottom: 12, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
 });

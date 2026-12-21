@@ -270,7 +270,7 @@ export async function moveNoteToPhase(uuid: string, projectPhaseId: string, db?:
   const phase = await db.getFirstAsync<{ id: string }>('SELECT id FROM project_phases WHERE id = ? AND deleted_at IS NULL', projectPhaseId);
   if (!phase) throw new Error('That project phase no longer exists.');
   await db.runAsync(
-    'UPDATE notes SET project_phase_id = ?, notebook_section_id = NULL, workspace = "work", updated_at = ? WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL',
+    "UPDATE notes SET project_phase_id = ?, notebook_section_id = NULL, workspace = 'work', updated_at = ? WHERE uuid = ? AND deleted_at IS NULL AND trashed_at IS NULL",
     projectPhaseId, new Date().toISOString(), uuid,
   );
 }

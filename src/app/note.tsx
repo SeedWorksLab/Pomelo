@@ -638,13 +638,13 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
           {!shared && autosave.uuid && <IconButton icon="archive-outline" iconColor={ink} accessibilityLabel={isArchived ? 'Unarchive note' : 'Archive note'}
             disabled={disabled} onPress={async () => { try { const { setNoteFlag } = await import('../database/notes'); await setNoteFlag(autosave.uuid!, 'archived', !isArchived); setIsArchived(!isArchived); } catch { setError('Could not update archive.'); } }} style={styles.roundedSquare} />}
        </View>
-       <View style={{ paddingHorizontal: theme.spacing[4], marginTop: theme.spacing[4] }}>
+       {kind !== 'canvas' && <View style={{ paddingHorizontal: theme.spacing[4], marginTop: theme.spacing[4] }}>
          <TextInput ref={titleInput} placeholder={t('title')} accessibilityLabel={t('title')} underlineColorAndroid="transparent"
              onFocus={() => setField('title')}
              placeholderTextColor={hint} style={[theme.fonts.headlineSmall, styles.field, textFormatStyle(draft.formats.title, ink),
                 editorTextStyle([theme.fonts.headlineSmall, textFormatStyle(draft.formats.title, ink)])]}
             value={title} onChangeText={(text) => edit({ title: text }, 'title', true)} maxLength={NOTE_LIMITS.title} editable={!disabled} />
-       </View>
+       </View>}
        <View style={styles.fill}>
           {kind === 'checklist' ?
           <KeyboardAwareScrollView ref={checklistScroll} scrollEnabled={!dragItem} keyboardBottomOffset={32}
@@ -662,13 +662,23 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
               onPress={() => setDoneOpen(!doneOpen)}>Done ({items.filter((item) => item.done).length})</Button>}
               {doneOpen && <View style={{ gap: theme.spacing[6] * 0.75 }}>{done.map((item) => renderItem(item, done))}</View>}
               {labelBadge}
-          </KeyboardAwareScrollView> : kind === 'canvas' ? <View style={{ flex: 1, paddingHorizontal: theme.spacing[2], paddingVertical: theme.spacing[2] }}>
-            <CanvasNoteEditor doc={draft.canvas} disabled={disabled} onChange={(canvas) => edit({ canvas }, 'canvas')} />
-            {labelBadge}
-          </View> : <NoteParagraphEditor body={body} formats={draft.formats} ink={ink} hint={hint} disabled={disabled}
+          </KeyboardAwareScrollView> : kind === 'canvas' ? <CanvasNoteEditor
+            doc={draft.canvas} disabled={disabled} onChange={(canvas) => edit({ canvas }, 'canvas')}
+            title={title} ink={ink} hint={hint} onTitleChange={(value) => edit({ title: value }, 'title', true)}
+            canUndo={canUndo} canRedo={canRedo} onUndo={undoEdit} onRedo={redoEdit}
+            onMore={autosave.uuid ? openMore : undefined}
+            labelName={selectedLabel?.name ?? ''} onLabel={() => void (async () => {
+              try { setLabels(await getLabels()); setLabelsOpen(true); }
+              catch { setError('Could not load labels. Try again.'); }
+            })()}
+            backgroundValue={background} backgroundActive={appearanceOpen} onBackgroundToggle={() => { setFormatOpen(false); setAppearanceOpen(!appearanceOpen); }}
+            onBackgroundColor={(color) => setBackground(color ?? 'default')} onBackgroundImage={() => void pickImage()}
+            backgroundPicker={appearanceOpen ? <NoteBackgroundPicker value={background} disabled={disabled} onSelect={setBackground}
+              onColor={() => setColorOpen('background')} onImage={() => void pickImage()}
+              onOpacity={() => setOpacityInput(String(Math.round((customImage?.opacity ?? defaultImageOpacity) * 100)))} /> : undefined} /> : <NoteParagraphEditor body={body} formats={draft.formats} ink={ink} hint={hint} disabled={disabled}
              footer={labelBadge} onFocus={setField} onEdit={(body, formats) => edit({ body, formats }, field, true)} />}
        </View>
-       {appearanceOpen && <NoteBackgroundPicker value={background} disabled={disabled} onSelect={setBackground}
+       {appearanceOpen && kind !== 'canvas' && <NoteBackgroundPicker value={background} disabled={disabled} onSelect={setBackground}
          onColor={() => setColorOpen('background')} onImage={() => void pickImage()}
          onOpacity={() => setOpacityInput(String(Math.round((customImage?.opacity ?? defaultImageOpacity) * 100)))} />}
         {formatOpen && <ScrollView horizontal keyboardShouldPersistTaps="always" style={styles.palette}
@@ -688,25 +698,25 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
          {status === 'error' && <Button onPress={() => void autosave.flush()}>Retry</Button>}
          {shared && status === 'error' && <Button onPress={() => { autosave.discardPending(); leave(); }}>Discard and close</Button>}
       </View>}
-        <View style={[styles.row, { paddingHorizontal: theme.spacing[3], paddingBottom: theme.spacing[5], paddingTop: theme.spacing[2], gap: theme.spacing[1] }]}>
+        {kind !== 'canvas' && <View style={[styles.row, { paddingHorizontal: theme.spacing[3], paddingBottom: theme.spacing[5], paddingTop: theme.spacing[2], gap: theme.spacing[1] }]}>
           <IconButton icon="palette-outline" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Note background" accessibilityState={{ expanded: appearanceOpen }}
             disabled={disabled} onPress={() => { setFormatOpen(false); setAppearanceOpen(!appearanceOpen); }} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
-         {kind !== 'canvas' && <IconButton icon="format-text" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Text formatting" accessibilityState={{ expanded: formatOpen }}
-           disabled={disabled} onPress={() => {
+          <IconButton icon="format-text" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Text formatting" accessibilityState={{ expanded: formatOpen }}
+            disabled={disabled} onPress={() => {
               setAppearanceOpen(false);
-             setFormatOpen(!formatOpen);
-           }} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />}
+              setFormatOpen(!formatOpen);
+            }} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
           {!shared && <IconButton icon="label-outline" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Choose label" disabled={disabled} onPress={async () => {
-           try { setLabels(await getLabels()); setLabelsOpen(true); }
-           catch { setError('Could not load labels. Try again.'); }
+            try { setLabels(await getLabels()); setLabelsOpen(true); }
+            catch { setError('Could not load labels. Try again.'); }
           }} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />}
-         <View style={styles.fill} />
-         <IconButton icon="undo" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Undo last edit"
-           disabled={disabled || !canUndo} onPress={undoEdit} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
-         <IconButton icon="redo" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Redo undone edit"
-           disabled={disabled || !canRedo} onPress={redoEdit} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
-         {(autosave.uuid || kind === 'checklist') && <IconButton icon="dots-vertical" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="More options" disabled={disabled} onPress={openMore} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />}
-       </View>
+          <View style={styles.fill} />
+          <IconButton icon="undo" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Undo last edit"
+            disabled={disabled || !canUndo} onPress={undoEdit} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
+          <IconButton icon="redo" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="Redo undone edit"
+            disabled={disabled || !canRedo} onPress={redoEdit} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />
+          {autosave.uuid && <IconButton icon="dots-vertical" iconColor={theme.colors.onPrimaryContainer} accessibilityLabel="More options" disabled={disabled} onPress={openMore} style={[styles.roundIcon, { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.outlineVariant }]} />}
+        </View>}
         <Portal>
           {membersOpen && autosave.uuid && <CollaboratorsDialog uuid={autosave.uuid} onClose={() => setMembersOpen(false)} />}
          <Dialog visible={labelsOpen} onDismiss={() => setLabelsOpen(false)}>

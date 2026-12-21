@@ -13,6 +13,13 @@ export function HostedStorageGate({ children }: PropsWithChildren) {
     if (!hostedWeb()) return;
     let active = true;
     let unlock: (() => void) | undefined;
+    const release = () => { unlock?.(); unlock = undefined; };
+    const onPageHide = () => release();
+    const onPageShow = (event: Event) => {
+      if ('persisted' in event && (event as { persisted?: boolean }).persisted) window.location.reload();
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
     void (async () => {
       if (!crossOriginIsolated) {
         if (!navigator.serviceWorker || sessionStorage.getItem('pomelo.isolation.retry')) throw new Error('Browser storage isolation is unavailable.');
@@ -32,7 +39,12 @@ export function HostedStorageGate({ children }: PropsWithChildren) {
         return new Promise<void>((resolve) => { unlock = resolve; });
       });
     })().catch((failure: unknown) => { if (active) setError(failure instanceof Error ? failure.message : 'Browser storage is unavailable.'); });
-    return () => { active = false; unlock?.(); };
+    return () => {
+      active = false;
+      release();
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+    };
   }, []);
   if (ready) return children;
   return <View style={{ padding: 24 }}>{error ? <Text>{error}</Text> : <ActivityIndicator accessibilityLabel="Preparing local storage" />}</View>;

@@ -5,8 +5,8 @@ it('only claims deliberate horizontal swipes in the relevant direction', () => {
   expect(shouldClaimDrawerSwipe(false, -20, 2)).toBe(false);
   expect(shouldClaimDrawerSwipe(true, -20, 2)).toBe(true);
   expect(shouldClaimDrawerSwipe(true, 20, 2)).toBe(false);
-  expect(shouldClaimDrawerSwipe(false, 8, 1)).toBe(false);
-  expect(shouldClaimDrawerSwipe(false, 20, 18)).toBe(false);
+  expect(shouldClaimDrawerSwipe(false, 7, 1)).toBe(false);
+  expect(shouldClaimDrawerSwipe(false, 20, 18)).toBe(true);
   expect(shouldClaimDrawerSwipe(false, 20, Number.NaN)).toBe(false);
 });
 
@@ -29,5 +29,8 @@ it('settles by flick first and by nearest half otherwise', () => {
 it('rejects diagonal gestures that are not mostly horizontal', () => {
   expect(isHorizontalDrawerSwipe(20, 20)).toBe(false);
   expect(isHorizontalDrawerSwipe(30, 10)).toBe(true);
-  expect(isHorizontalDrawerSwipe(10, 0)).toBe(false);
+  expect(isHorizontalDrawerSwipe(20, 18)).toBe(true);
+  expect(isHorizontalDrawerSwipe(10, 12)).toBe(false);
+  expect(isHorizontalDrawerSwipe(8, 0)).toBe(true);
+  expect(isHorizontalDrawerSwipe(7, 0)).toBe(false);
 });

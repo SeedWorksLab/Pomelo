@@ -1,8 +1,10 @@
-export const DRAWER_SWIPE_SLOP = 10;
+export const DRAWER_SWIPE_SLOP = 8;
 
 /** A swipe must be mostly horizontal and beyond the touch slop before it claims the gesture. */
 export function isHorizontalDrawerSwipe(dx: number, dy: number, slop = DRAWER_SWIPE_SLOP): boolean {
-  return Math.abs(dx) > Math.abs(dy) * 1.2 && Math.abs(dx) > slop;
+  const absDx = Math.abs(dx);
+  const absDy = Math.abs(dy);
+  return absDx >= slop && absDx > absDy;
 }
 
 /** Closed drawers open on rightward swipes; open drawers close on leftward swipes. */

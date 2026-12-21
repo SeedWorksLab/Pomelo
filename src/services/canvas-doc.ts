@@ -1,4 +1,4 @@
-import { NOTE_LIMITS, type CanvasDoc, type CanvasPoint, type CanvasStroke, type CanvasTextBox, type NoteInput } from '../models/note';
+import { NOTE_LIMITS, type CanvasDoc, type CanvasPattern, type CanvasPoint, type CanvasStroke, type CanvasTextBox, type NoteInput } from '../models/note';
 import { isTextColor } from './text-format';
 import { utf8ByteLength } from './text-bytes';
 
@@ -8,7 +8,20 @@ export const CANVAS_WIDTHS = [2, 4, 7, 12] as const;
 export const DEFAULT_CANVAS_WIDTH = 4;
 export const DEFAULT_TEXT_COLOR = '#2F332B';
 export const DEFAULT_TEXT_SIZE = 22;
-const GRID = 24;
+export const CANVAS_PATTERNS = ['plain', 'grid-small', 'grid-medium', 'grid-large', 'lined-small', 'lined-medium', 'lined-large', 'dotted-small', 'dotted-medium', 'dotted-large'] as const satisfies readonly CanvasPattern[];
+export const DEFAULT_CANVAS_PATTERN: CanvasPattern = 'grid-medium';
+
+export function isCanvasPattern(value: unknown): value is CanvasPattern {
+  return typeof value === 'string' && (CANVAS_PATTERNS as readonly string[]).includes(value);
+}
+
+export function canvasPattern(doc: CanvasDoc): CanvasPattern {
+  return isCanvasPattern(doc.pattern) ? doc.pattern : DEFAULT_CANVAS_PATTERN;
+}
+
+export function patternBaseSize(pattern: CanvasPattern): number {
+  return pattern.endsWith('small') ? 16 : pattern.endsWith('large') ? 36 : 24;
+}
 
 export function emptyCanvas(): CanvasDoc {
   return { version: 1, strokes: [], texts: [] };
@@ -39,6 +52,9 @@ export function parseCanvasDoc(value: unknown): CanvasDoc {
   if (raw === null) return emptyCanvas();
   if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.strokes) || !Array.isArray(raw.texts)) {
     throw new Error('Invalid canvas note.');
+  }
+  if (raw.pattern !== undefined && !isCanvasPattern(raw.pattern)) {
+    throw new Error('Invalid canvas background.');
   }
   if (raw.strokes.length > NOTE_LIMITS.canvasStrokes) throw new Error('This drawing has too many strokes.');
   if (raw.texts.length > NOTE_LIMITS.canvasTexts) throw new Error('This drawing has too many text boxes.');
@@ -71,7 +87,8 @@ export function parseCanvasDoc(value: unknown): CanvasDoc {
     }
     return { id: box.id, x: round(box.x), y: round(box.y), width: round(box.width), text: box.text, color: box.color, fontSize: round(box.fontSize) };
   });
-  const doc = { version: 1 as const, strokes, texts };
+  const doc: CanvasDoc = { version: 1 as const, strokes, texts };
+  if (isCanvasPattern(raw.pattern)) doc.pattern = raw.pattern;
   if (utf8ByteLength(JSON.stringify(doc)) > NOTE_LIMITS.canvasBytes) throw new Error('This drawing is too large to save.');
   return doc;
 }
@@ -159,8 +176,9 @@ function distanceToSegment(x: number, y: number, a: CanvasPoint, b: CanvasPoint)
   return Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy));
 }
 
-export function gridStep(scale: number): number {
-  const raw = GRID * scale;
+export function gridStep(scale: number, pattern: CanvasPattern = DEFAULT_CANVAS_PATTERN): number {
+  const base = patternBaseSize(pattern);
+  const raw = base * scale;
   if (raw >= 16) return raw;
   if (raw >= 8) return raw * 2;
   return raw * 4;

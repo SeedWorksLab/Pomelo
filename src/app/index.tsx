@@ -83,60 +83,6 @@ export default function NotesScreen() {
     drawerProgress.setValue(menuRef.current ? drawerWidthPx : 0);
   }, [drawerWidthPx, drawerProgress]);
 
-  // Android edge swipe uses the View responder directly: children still get first refusal.
-  const edgeStartRef = useRef<{ x: number; y: number; lastX: number; lastTime: number } | null>(null);
-  const startEdgeSwipe = useCallback((event: GestureResponderEvent) => {
-    if (Platform.OS !== 'android') return false;
-    const { pageX, pageY, timestamp } = event.nativeEvent;
-    edgeStartRef.current = { x: pageX, y: pageY, lastX: pageX, lastTime: timestamp };
-    return false;
-  }, []);
-  const claimEdgeSwipe = useCallback((event: GestureResponderEvent) => {
-    const start = edgeStartRef.current;
-    if (Platform.OS !== 'android' || !start) return false;
-    const dx = event.nativeEvent.pageX - start.x;
-    const dy = event.nativeEvent.pageY - start.y;
-    if (!shouldClaimDrawerSwipe(menuRef.current, dx, dy)) return false;
-    // Mount immediately so the sidebar follows the finger during the opening drag.
-    if (!menuRef.current && dx > 0) { menuRef.current = true; setMenu(true); }
-    return true;
-  }, []);
-  const moveEdgeSwipe = useCallback((event: GestureResponderEvent) => {
-    const start = edgeStartRef.current;
-    if (!start) return;
-    const dx = event.nativeEvent.pageX - start.x;
-    drawerProgress.setValue(drawerProgressFromDrag(drawerDragRef.current.start, dx, drawerWidthPx));
-    start.lastX = event.nativeEvent.pageX;
-    start.lastTime = event.nativeEvent.timestamp;
-  }, [drawerProgress, drawerWidthPx]);
-  const finishEdgeSwipe = useCallback((event: GestureResponderEvent) => {
-    const start = edgeStartRef.current;
-    edgeStartRef.current = null;
-    drawerDragRef.current.active = false;
-    if (!start) return;
-    const value = drawerProgressFromDrag(drawerDragRef.current.start, event.nativeEvent.pageX - start.x, drawerWidthPx);
-    const velocity = (event.nativeEvent.pageX - start.lastX) / Math.max(1, event.nativeEvent.timestamp - start.lastTime);
-    animateDrawer(shouldSettleDrawerOpen(value, drawerWidthPx, velocity), velocity * 1000);
-  }, [animateDrawer, drawerWidthPx]);
-  const cancelEdgeSwipe = useCallback(() => {
-    edgeStartRef.current = null;
-    drawerDragRef.current.active = false;
-    animateDrawer(menuRef.current, 0);
-  }, [animateDrawer]);
-  const beginEdgeSwipe = useCallback(() => {
-    drawerDragRef.current.active = true;
-    drawerDragRef.current.start = drawerProgressValue.current;
-    drawerProgress.stopAnimation();
-  }, [drawerProgress]);
-  const androidResponder = Platform.OS === 'android' ? {
-    onStartShouldSetResponder: startEdgeSwipe,
-    onMoveShouldSetResponder: claimEdgeSwipe,
-    onResponderGrant: beginEdgeSwipe,
-    onResponderMove: moveEdgeSwipe,
-    onResponderRelease: finishEdgeSwipe,
-    onResponderTerminate: cancelEdgeSwipe,
-    onResponderTerminationRequest: () => false,
-  } : {};
   const [adding, setAdding] = useState(false);
   const moving = useRef(false);
   const [search, setSearch] = useState('');
@@ -174,6 +120,65 @@ export default function NotesScreen() {
   const canMove = section === 'notes' || section === 'archive';
   const [notes, setNotes] = useState<NotePreview[]>([]);
   const { gridRef, register, hover, layoutChanged, cancel, release, preview, dragging, dragId, dragShift } = useNoteDropPreview(notes);
+
+  // Android edge swipe uses the View responder directly: children still get first refusal.
+  const edgeStartRef = useRef<{ x: number; y: number; lastX: number; lastTime: number } | null>(null);
+  const startEdgeSwipe = useCallback((event: GestureResponderEvent) => {
+    if (Platform.OS !== 'android' || dragging) return false;
+    const { pageX, pageY, timestamp } = event.nativeEvent;
+    edgeStartRef.current = { x: pageX, y: pageY, lastX: pageX, lastTime: timestamp };
+    return false;
+  }, [dragging]);
+  const claimEdgeSwipe = useCallback((event: GestureResponderEvent) => {
+    const start = edgeStartRef.current;
+    if (Platform.OS !== 'android' || !start || dragging) return false;
+    const dx = event.nativeEvent.pageX - start.x;
+    const dy = event.nativeEvent.pageY - start.y;
+    if (!shouldClaimDrawerSwipe(menuRef.current, dx, dy)) return false;
+    // Mount immediately so the sidebar follows the finger during the opening drag.
+    if (!menuRef.current && dx > 0) { menuRef.current = true; setMenu(true); }
+    return true;
+  }, [dragging]);
+  const moveEdgeSwipe = useCallback((event: GestureResponderEvent) => {
+    const start = edgeStartRef.current;
+    if (!start) return;
+    const dx = event.nativeEvent.pageX - start.x;
+    drawerProgress.setValue(drawerProgressFromDrag(drawerDragRef.current.start, dx, drawerWidthPx));
+    start.lastX = event.nativeEvent.pageX;
+    start.lastTime = event.nativeEvent.timestamp;
+  }, [drawerProgress, drawerWidthPx]);
+  const finishEdgeSwipe = useCallback((event: GestureResponderEvent) => {
+    const start = edgeStartRef.current;
+    edgeStartRef.current = null;
+    drawerDragRef.current.active = false;
+    if (!start) return;
+    const value = drawerProgressFromDrag(drawerDragRef.current.start, event.nativeEvent.pageX - start.x, drawerWidthPx);
+    const velocity = (event.nativeEvent.pageX - start.lastX) / Math.max(1, event.nativeEvent.timestamp - start.lastTime);
+    animateDrawer(shouldSettleDrawerOpen(value, drawerWidthPx, velocity), velocity * 1000);
+  }, [animateDrawer, drawerWidthPx]);
+  const cancelEdgeSwipe = useCallback(() => {
+    edgeStartRef.current = null;
+    drawerDragRef.current.active = false;
+    animateDrawer(menuRef.current, 0);
+  }, [animateDrawer]);
+  const beginEdgeSwipe = useCallback(() => {
+    drawerDragRef.current.active = true;
+    drawerDragRef.current.start = drawerProgressValue.current;
+    drawerProgress.stopAnimation();
+  }, [drawerProgress]);
+  const androidResponder = Platform.OS === 'android' ? {
+    onStartShouldSetResponder: startEdgeSwipe,
+    onStartShouldSetResponderCapture: () => false,
+    onMoveShouldSetResponder: claimEdgeSwipe,
+    // Capture horizontal drawer swipes before children (e.g. note cards) claim the responder.
+    onMoveShouldSetResponderCapture: claimEdgeSwipe,
+    onResponderGrant: beginEdgeSwipe,
+    onResponderMove: moveEdgeSwipe,
+    onResponderRelease: finishEdgeSwipe,
+    onResponderTerminate: cancelEdgeSwipe,
+    // Allow takeover only while we're not actively dragging; active drags keep control.
+    onResponderTerminationRequest: () => !drawerDragRef.current.active,
+  } : {};
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
