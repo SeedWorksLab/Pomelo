@@ -169,6 +169,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
   const dragItemRef = useRef<string | null>(null);
   const [dragOffset] = useState(() => new Animated.ValueXY());
   const itemLayouts = useRef(new Map<string, { y: number; height: number }>());
+  const [rowOffsets] = useState(() => new Map<string, Animated.Value>());
   const checklistScroll = useRef<ScrollView>(null);
   const scrollYRef = useRef(0);
   const contentHeightRef = useRef(0);
@@ -177,6 +178,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
   const geometryRef = useRef<ChecklistDragGeometry | null>(null);
   const dragPointRef = useRef<Point | null>(null);
   const dragStateRef = useRef<ChecklistDragState>(idleDrag);
+  const projectedTargetRef = useRef<string | null>(null);
   const autoScrollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const stopAutoScroll = useCallback(() => {
     if (autoScrollRef.current) clearInterval(autoScrollRef.current);
@@ -379,18 +381,80 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     if (field.startsWith('item:') && !ids.has(field)) setField('title');
     edit({ items, formats }, key, group);
   };
+  useEffect(() => {
+    let changed = false;
+    items.forEach((item) => {
+      if (!rowOffsets.has(item.id)) { rowOffsets.set(item.id, new Animated.Value(0)); changed = true; }
+    });
+    if (changed) {
+      // keep map stable; values are read by render
+    }
+  }, [items, rowOffsets]);
+
+  const rowOffset = useCallback((id: string) => rowOffsets.get(id) ?? new Animated.Value(0), [rowOffsets]);
+
+  const clearChecklistPreview = useCallback((animated = true) => {
+    rowOffsets.forEach((value) => {
+      value.stopAnimation();
+      if (animated) Animated.timing(value, { toValue: 0, duration: 140, useNativeDriver: true }).start();
+      else value.setValue(0);
+    });
+    projectedTargetRef.current = null;
+  }, [rowOffsets]);
+
+  const updateChecklistPreview = useCallback((state: ChecklistDragState) => {
+    const geometry = geometryRef.current;
+    if (!geometry || state.axis !== 'vertical') {
+      clearChecklistPreview();
+      return;
+    }
+    const fingerCenter = geometry.startCenter + state.offset.y;
+    const target = checklistDropTarget(geometry.targets, fingerCenter, geometry.id);
+    if (projectedTargetRef.current === target) return;
+    projectedTargetRef.current = target;
+
+    const sourceItems = latest.current.items;
+    const projected = moveChecklistGroup(sourceItems, geometry.id, target);
+    if (projected === sourceItems) { clearChecklistPreview(); return; }
+
+    const tops = new Map<string, number>();
+    let top = 0;
+    for (const item of sourceItems) {
+      tops.set(item.id, top);
+      top += itemLayouts.current.get(item.id)?.height ?? 0;
+    }
+    let projectedTop = 0;
+    const projectedTops = new Map<string, number>();
+    for (const item of projected) {
+      projectedTops.set(item.id, projectedTop);
+      projectedTop += itemLayouts.current.get(item.id)?.height ?? 0;
+    }
+
+    const from = sourceItems.findIndex((item) => item.id === geometry.id);
+    const source = sourceItems[from];
+    const end = source && !source.indented ? checklistGroupEnd(sourceItems, from) : from + 1;
+    const movingIds = new Set(sourceItems.slice(Math.max(0, from), Math.max(from + 1, end)).map((item) => item.id));
+
+    sourceItems.forEach((item) => {
+      const value = rowOffset(item.id);
+      const next = movingIds.has(item.id) ? 0 : (projectedTops.get(item.id) ?? tops.get(item.id) ?? 0) - (tops.get(item.id) ?? 0);
+      value.stopAnimation();
+      Animated.timing(value, { toValue: next, duration: 140, useNativeDriver: true }).start();
+    });
+  }, [clearChecklistPreview, rowOffset]);
+
   // Drop targets are captured at drag start: their measured centers never move
   // under the finger while the row is being dragged or the view auto-scrolls.
   const applyChecklistDrop = (state: ChecklistDragState) => {
     const geometry = geometryRef.current;
     if (!geometry || state.axis !== 'vertical') return;
-    const fingerCenter = geometry.startCenter + state.offset.y;
-    const target = checklistDropTarget(geometry.targets, fingerCenter, geometry.id);
+    const target = projectedTargetRef.current ?? checklistDropTarget(geometry.targets, geometry.startCenter + state.offset.y, geometry.id);
     if (target === geometry.id) return;
     setItems((previous) => moveChecklistGroup(previous, geometry.id, target), `move:${geometry.id}`);
   };
   const beginDrag = (id: string, point: Point, section: ChecklistItem[]) => {
     Keyboard.dismiss();
+    clearChecklistPreview(false);
     const targets = section.flatMap((entry) => {
       const layout = itemLayouts.current.get(entry.id);
       if (!layout) return [];
@@ -401,6 +465,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     dragItemRef.current = id;
     dragPointRef.current = point;
     dragStateRef.current = idleDrag;
+    projectedTargetRef.current = id;
     scrollAdjustRef.current = 0;
     (checklistScroll.current as unknown as View | null)?.measureInWindow((_x: number, y: number, _width: number, height: number) => {
       viewportRef.current = { top: y, height };
@@ -423,12 +488,14 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
       const next = { ...current, offset: { ...current.offset, y: current.offset.y + applied } };
       dragStateRef.current = next;
       dragOffset.setValue(next.offset);
+      updateChecklistPreview(next);
     }, 16);
     setDragItem(id);
   };
   const endDrag = (state: ChecklistDragState) => {
     applyChecklistDrop(state);
     stopAutoScroll();
+    clearChecklistPreview(false);
     geometryRef.current = null;
     dragItemRef.current = null;
     dragPointRef.current = null;
@@ -535,7 +602,8 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
     } : {})}>
     <Animated.View
     style={[styles.itemRow,
-      dragging && { zIndex: 2, backgroundColor: surface, transform: dragOffset.getTranslateTransform() }]}>
+      { transform: [...(dragging ? dragOffset.getTranslateTransform() : []), { translateY: dragging ? 0 : rowOffset(item.id) }], zIndex: dragging ? 2 : 0 },
+      dragging && { backgroundColor: surface, shadowColor: ink, shadowOpacity: 0.12, shadowRadius: 8, elevation: 2 }]}>
     <View style={styles.itemControl}>
       <ChecklistDragHandle disabled={disabled} color={hint} indented={!!item.indented}
         getLimits={() => ({ indent: theme.spacing[8], canIndent: !item.indented, canOutdent: !!item.indented })}
@@ -544,6 +612,7 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
         onMove={(next, point) => {
           dragStateRef.current = next;
           dragPointRef.current = point;
+          updateChecklistPreview(next);
         }}
         onEnd={(state) => {
           endDrag(state);

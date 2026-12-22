@@ -22,6 +22,17 @@ describe('canvas doc', () => {
     }
   });
 
+  it('accepts shapes and rejects invalid shape values', () => {
+    const doc = {
+      version: 1 as const,
+      strokes: [],
+      texts: [],
+      shapes: [{ id: 'sh1', kind: 'pentagon' as const, x: 10, y: 20, width: 100, height: 80, color: '#2F332B', strokeWidth: 4 }],
+    };
+    expect(parseCanvasDoc(doc)).toEqual(doc);
+    expect(() => parseCanvasDoc({ ...doc, shapes: [{ ...doc.shapes[0], kind: 'hexagon' }] })).toThrow('Invalid canvas shape.');
+  });
+
   it('rejects invalid canvas payloads', () => {
     expect(() => parseCanvasDoc({ version: 1, strokes: [{}], texts: [] })).toThrow('Invalid canvas stroke.');
   });

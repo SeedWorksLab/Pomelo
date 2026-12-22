@@ -14,7 +14,37 @@ it('moves a parent and its children together and only reorders children among si
   expect(ids(moveChecklistGroup(items, 'a', 'b1'))).toEqual(['b', 'b1', 'a', 'a1', 'a2', 'c']);
   expect(ids(moveChecklistGroup(items, 'b', 'a2'))).toEqual(['b', 'b1', 'a', 'a1', 'a2', 'c']);
   expect(ids(moveChecklistGroup(items, 'a1', 'a2'))).toEqual(['a', 'a2', 'a1', 'b', 'b1', 'c']);
-  expect(moveChecklistGroup(items, 'a1', 'b1')).toBe(items);
+});
+
+it('moves an indented item into another top-level item group', () => {
+  const moved = moveChecklistGroup(items, 'a1', 'b1');
+  expect(ids(moved)).toEqual(['a', 'a2', 'b', 'b1', 'a1', 'c']);
+  expect(moved.find((row) => row.id === 'a1')?.indented).toBe(true);
+
+  const movedToParent = moveChecklistGroup(items, 'a1', 'c');
+  expect(ids(movedToParent)).toEqual(['a', 'a2', 'b', 'b1', 'c', 'a1']);
+  expect(movedToParent.find((row) => row.id === 'a1')?.indented).toBe(true);
+
+  const movedOntoParentRow = moveChecklistGroup(items, 'a2', 'b');
+  expect(ids(movedOntoParentRow)).toEqual(['a', 'a1', 'b', 'a2', 'b1', 'c']);
+  expect(movedOntoParentRow.find((row) => row.id === 'a2')?.indented).toBe(true);
+
+  const movedToOwnParent = moveChecklistGroup(items, 'a2', 'a');
+  expect(ids(movedToOwnParent)).toEqual(['a', 'a2', 'a1', 'b', 'b1', 'c']);
+  expect(movedToOwnParent.find((row) => row.id === 'a2')?.indented).toBe(true);
+
+  const doneTarget = [{ ...items[0] }, { ...items[1] }, { ...items[2] }, { ...items[3], done: true }, { ...items[4], done: true, indented: true }, { ...items[5] }];
+  expect(moveChecklistGroup(doneTarget, 'a1', 'b1')).toBe(doneTarget);
+});
+
+it('indents a top-level item when dragged between another parent and its child', () => {
+  const moved = moveChecklistGroup(items, 'c', 'b1');
+  expect(ids(moved)).toEqual(['a', 'a1', 'a2', 'b', 'c', 'b1']);
+  expect(moved.find((row) => row.id === 'c')?.indented).toBe(true);
+
+  const movedBeforeChild = moveChecklistGroup(items, 'c', 'a1');
+  expect(ids(movedBeforeChild)).toEqual(['a', 'c', 'a1', 'a2', 'b', 'b1']);
+  expect(movedBeforeChild.find((row) => row.id === 'c')?.indented).toBe(true);
 });
 
 it('indents one level, outdents in place and keeps following indented siblings under the outdented item, and does not split a group on Enter', () => {

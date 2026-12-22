@@ -91,14 +91,31 @@ export function moveChecklistGroup(items: ChecklistItem[], id: string, targetId:
   if (from < 0 || target < 0 || from === target) return items;
   const source = items[from];
   if (source.indented) {
-    if (!items[target].indented || parentIndex(items, from) !== parentIndex(items, target)) return items;
-    return moveItem(items, id, target - from);
+    const anchor = items[target].indented ? parentIndex(items, target) : target;
+    if (anchor < 0 || items[anchor].done !== source.done) return items;
+    const next = [...items];
+    const [moved] = next.splice(from, 1);
+    const anchorIndex = next.findIndex((item) => item.id === items[anchor].id);
+    if (targetId === items[anchor].id) {
+      next.splice(anchorIndex + 1, 0, { ...moved, indented: true });
+      return next;
+    }
+    const targetIndex = next.findIndex((item) => item.id === targetId);
+    const insertAt = from < target ? targetIndex + 1 : targetIndex;
+    next.splice(insertAt, 0, { ...moved, indented: true });
+    return next;
   }
   const anchor = parentIndex(items, target);
   if (anchor < 0 || anchor === from || items[anchor].done !== source.done) return items;
   const end = checklistGroupEnd(items, from);
   const next = [...items];
   const group = next.splice(from, end - from);
+  if (items[target].indented && group.length === 1) {
+    const targetIndex = next.findIndex((item) => item.id === targetId);
+    const insertAt = from < target ? targetIndex + 1 : targetIndex;
+    next.splice(insertAt, 0, { ...group[0], indented: true });
+    return next;
+  }
   const insertAt = anchor < from ? anchor : checklistGroupEnd(items, anchor) - group.length;
   next.splice(insertAt, 0, ...group);
   return next;

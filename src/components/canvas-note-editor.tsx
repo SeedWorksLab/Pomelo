@@ -265,8 +265,10 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
     }
 
     const isPen = type === 'pen';
-    const canDraw = !readOnly && (tool === 'pen' || tool === 'marker' || tool === 'eraser' || tool === 'text' || tool === 'shape');
-    const shouldDraw = canDraw && (isPen || type === 'mouse' || (type === 'touch' && drawWithTouch));
+    const isDrawingTool = tool === 'pen' || tool === 'marker' || tool === 'eraser' || tool === 'shape';
+    const isTextTool = tool === 'text';
+    const canDraw = !readOnly && (isDrawingTool || isTextTool);
+    const shouldDraw = canDraw && (isPen || type === 'mouse' || (type === 'touch' && (drawWithTouch || isTextTool)));
     // On web mouse/pen, default to drawing when a drawing tool is selected.
     if (tool === 'text' && shouldDraw) {
       addTextAt(pt.x, pt.y);
@@ -440,14 +442,15 @@ export function CanvasNoteEditor({ doc, disabled, onChange, title = '', ink, hin
           const top = box.y * viewport.scale + viewport.y;
           if (left > layout.width + 200 || top > layout.height + 100 || left + box.width * viewport.scale < -100 || top < -100) return null;
           return <View key={box.id} style={{ position: 'absolute', left, top, width: Math.max(40, box.width * viewport.scale), height: Math.max(24, box.fontSize * viewport.scale + 8) }}
-            {...({ onPointerDown: (e: any) => { if (tool === 'pan') { e.stopPropagation?.(); setSelectedTextId(box.id); } } } as any)}
-            onStartShouldSetResponder={() => tool === 'pan'} onResponderGrant={() => setSelectedTextId(box.id)} />;
+            onStartShouldSetResponder={() => true}
+            onResponderGrant={() => setSelectedTextId(box.id)}
+            {...({ onPointerDown: (e: any) => { e.stopPropagation?.(); setSelectedTextId(box.id); } } as any)} />;
         })}
       </View>}
     </View>
     {!readOnly && selectedText && <View style={[styles.textEditor, styles.floatingEditor, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]}>
       <IconButton icon="close" accessibilityLabel={t('closeTextEditor')} onPress={() => setSelectedTextId(null)} />
-      <TextInput ref={textInputRef} mode="outlined" label={t('canvasText')} value={selectedText.text} onChangeText={updateSelectedText}
+      <TextInput ref={textInputRef as any} mode="outlined" label={t('canvasText')} value={selectedText.text} onChangeText={updateSelectedText}
         style={{ flex: 1 }} />
       <IconButton icon="delete-outline" accessibilityLabel={t('delete')} onPress={() => {
         onChange({ ...latestDocRef.current, texts: latestDocRef.current.texts.filter((box) => box.id !== selectedText.id) });
