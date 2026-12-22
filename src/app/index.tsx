@@ -32,7 +32,6 @@ import { AddNoteActions } from '../components/add-note-actions';
 import { QuickNoteComposer } from '../components/quick-note-composer';
 import { AccountMenu } from '../components/account-menu';
 import { useLanguage } from '../theme/language';
-import { hostedWeb } from '../cloud/seed-login';
 import { usePreferences } from '../theme/preferences';
 import { drawerProgressFromDrag, shouldClaimDrawerSwipe, shouldSettleDrawerOpen } from '../services/drawer-swipe';
 
@@ -479,10 +478,6 @@ export default function NotesScreen() {
       {notebookId ? <NotebookView notebookId={notebookId} search={search} displayMode={displayMode} onClose={() => setSection('notes')} onChanged={refreshMeta} />
       : projectId ? <ProjectView projectId={projectId} search={search} displayMode={displayMode} onClose={() => setSection('notes')} onChanged={refreshMeta} /> : <>
       <View style={{ paddingHorizontal: theme.spacing[4], paddingTop: theme.spacing[3], paddingBottom: theme.spacing[3], gap: theme.spacing[3] }}>
-          {hostedWeb() && cloud.signedIn && <Text variant="labelSmall" accessibilityLiveRegion="polite">
-            {t(cloud.offline ? 'offline' : cloud.error ? 'syncError' : cloud.busy || !cloud.lastSyncedAt ? 'syncing' : 'synced')}
-            {!cloud.offline && cloud.error ? ` · ${cloud.error}` : ''}
-          </Text>}
           <Portal>
             <Dialog visible={section === 'notes' && invites.length > 0} dismissable={false}>
               <Dialog.Title>Shared note invitation</Dialog.Title>

@@ -1,4 +1,4 @@
-![Pomelo banner](assets/pomelo-banner.png)
+![Pomelo banner](assets/pomelo-new-banner.jpg)
 
 # Pomelo
 

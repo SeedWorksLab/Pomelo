@@ -406,7 +406,7 @@ export function NavigationDrawer({ visible, overlay = false, section, labels, pr
           <Appbar.Header statusBarHeight={0} style={{ backgroundColor: theme.colors.surface }}>
             <Appbar.Action icon="close" accessibilityLabel={t('closeMenu')} onPress={onClose} />
             <View style={[styles.brand, { gap: theme.spacing[2] }]}>
-              <Image source={require('../../assets/pomelo-logo.jpg')} accessibilityLabel="Pomelo logo"
+              <Image source={require('../../assets/pomelo-icon-new.png')} accessibilityLabel="Pomelo logo"
                 style={{ width: 36, height: 36, borderRadius: theme.radii.medium }} />
               <Text variant="titleLarge">Pomelo</Text>
             </View>

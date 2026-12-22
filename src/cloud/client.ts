@@ -536,6 +536,14 @@ export class SeedCloudClient {
               this.pushLimit = Math.max(1, Math.floor(this.pushLimit / 2));
               continue;
             }
+            if (error instanceof CloudHttpError && /Invalid note or revision/i.test(error.message)) {
+              const details = pending.map((entry) => {
+                const n = entry.note;
+                const bg = n.background.startsWith('cloud-image:') ? 'cloud-image' : n.background.startsWith('#') ? 'hex' : n.background;
+                return `${n.uuid} kind=${n.kind} bg=${bg} shared=${n.sharedStyle ? 1 : 0} trashed=${n.trashedAt ? 1 : 0} rev=${entry.baseRevision}`;
+              }).join('; ');
+              throw new Error(`Invalid note or revision [${details}]`);
+            }
             throw error;
           }
           if (!Array.isArray(value) || value.length !== pending.length) throw new Error('Invalid sync acknowledgement.');

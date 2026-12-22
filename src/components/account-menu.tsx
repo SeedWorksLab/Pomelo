@@ -23,7 +23,7 @@ export function AccountMenu() {
       style={{ marginLeft: theme.spacing[3], marginRight: theme.spacing[2], padding: theme.spacing[1] }}>
       {cloud.picture ? <Avatar.Image size={36} source={{ uri: cloud.picture }} /> :
         cloud.signedIn ? <Avatar.Icon size={36} icon="account" /> :
-          <Image source={require('../../assets/pomelo-logo.jpg')} style={{ width: 36, height: 36, borderRadius: theme.radii.medium }} />}
+          <Image source={require('../../assets/pomelo-icon-new.png')} style={{ width: 36, height: 36, borderRadius: theme.radii.medium }} />}
       {cloud.signedIn && <View style={[styles.badge, { borderColor: theme.colors.surface, backgroundColor: theme.colors.surface }]}>
         <Icon size={16}
           color={status === 'offline' ? theme.colors.onSurfaceVariant : status === 'syncing'

@@ -18,7 +18,7 @@ export function About() {
   const open = (url: string) => { void openURL(url).catch(() => Alert.alert('Could not open the link.')); };
   return <View style={{ gap: theme.spacing[2] }}>
     <View style={styles.identity}>
-      <Image source={require('../../assets/pomelo-logo.jpg')} accessibilityLabel="Pomelo logo"
+      <Image source={require('../../assets/pomelo-icon-new.png')} accessibilityLabel="Pomelo logo"
         style={[styles.logo, { borderRadius: theme.radii.large }]} />
       <Text variant="titleLarge">Pomelo</Text>
       <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>

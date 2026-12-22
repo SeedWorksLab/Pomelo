@@ -3,7 +3,7 @@
     "name": "Pomelo",
     "slug": "pomelo",
     "version": "0.6.0",
-    "icon": "./assets/pomelo-logo.jpg",
+    "icon": "./assets/pomelo-icon-new.png",
     "scheme": "pomelo",
     "userInterfaceStyle": "automatic",
     "android": {
@@ -24,7 +24,7 @@
       ]
     },
     "web": {
-      "favicon": "./assets/pomelo-logo.jpg"
+      "favicon": "./assets/pomelo-icon-new.png"
     },
     "plugins": [
       "expo-router",
@@ -32,11 +32,11 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/pomelo-splash.png",
+          "image": "./assets/pomelo-splash-new.png",
           "imageWidth": 120,
           "backgroundColor": "#F8F6ED",
           "dark": {
-            "image": "./assets/pomelo-splash.png",
+            "image": "./assets/pomelo-splash-new.png",
             "backgroundColor": "#1A1D16"
           }
         }
