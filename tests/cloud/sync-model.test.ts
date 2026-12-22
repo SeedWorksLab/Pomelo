@@ -101,8 +101,12 @@ it('preserves both complete versions if merging exceeds the checklist limit', ()
 });
 it('rejects untrusted note data and remote asset paths', () => {
   expect(parseSyncNote(base)).toEqual(base);
+  expect(parseSyncNote({ ...base, background: 'cloud-image:14:9a788c1e-361b-420c-95ec-23c3ea02bbf5.jpg' }).background)
+    .toBe('cloud-image:14:9a788c1e-361b-420c-95ec-23c3ea02bbf5.jpg');
   for (const patch of [
     { background: 'https://example.com/avatar.png' }, { background: 'file:///private/image' },
+    { background: 'cloud-image:14:../../evil.jpg' },
+    { background: 'cloud-image:14:9a788c1e-361b-420c-95ec-23c3ea02bbf5.exe' },
     { items: [{ id: 'a', text: 'x', done: false }, { id: 'a', text: 'y', done: false }] },
     { body: 'x'.repeat(100_001) }, { pinned: 1 }, { position: Infinity }, { createdAt: 'invalid' },
   ]) expect(() => parseSyncNote({ ...base, ...patch })).toThrow();

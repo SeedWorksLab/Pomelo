@@ -1,6 +1,8 @@
 import { applyRemoteNotebookPage, applyRemotePage, applyRemoteProjectPage, bindCloudOwner, getBoundOrigin, getCloudState, getPendingNotes, getPendingNotebookEntities, getPendingProjectEntities, hasPendingNotes, hasPendingNotebookEntities, hasPendingProjectEntities, setCloudEnabled } from '../database/cloud-sync';
 import { notifyNotesChanged } from '../services/note-events';
 import { CloudHttpError, CloudResponseLimitError, cloudRequest, isCloudOfflineError } from './transport';
+import { backgroundAssetPath, contentTypeForExt, MAX_BACKGROUND_BYTES, readBackgroundAssetBytes, localBackgroundFile } from './background-assets';
+import { parseCloudImageBackground } from '../theme/backgrounds';
 import { isRecord, parseRemoteNote, UUID } from './validation';
 import { parseRemoteEntity } from './project-validation';
 import { parseRemoteNotebookEntity } from './notebook-validation';
@@ -81,8 +83,8 @@ export class SeedCloudClient {
     for (const listener of this.listeners) listener();
   }
   private active(generation: number) { return this.consent && this.generation === generation; }
-  private request(path: string, body: unknown, token: string | null = this.session?.accessToken ?? null) {
-    return cloudRequest(path, body, token, this.controller.signal, this.consent, this.custom, !!this.oauth);
+  private request(path: string, body: unknown, token: string | null = this.session?.accessToken ?? null, options: Parameters<typeof cloudRequest>[7] = {}) {
+    return cloudRequest(path, body, token, this.controller.signal, this.consent, this.custom, !!this.oauth, { owner: this.session?.owner ?? null, ...options });
   }
   private saveCredential(token: string) {
     if (this.oauth) return sessionStorage.writeOAuthRefresh(this.oauth, token);
@@ -226,28 +228,68 @@ export class SeedCloudClient {
     })().finally(() => { this.refreshRunning = null; });
     return this.refreshRunning;
   }
-  private async authorized(path: string, body: unknown): Promise<unknown> {
+  private async authorized(path: string, body: unknown, options: Parameters<typeof cloudRequest>[7] = {}): Promise<unknown> {
     const generation = this.generation;
     if (!this.session || !this.active(generation)) throw new Error('Sign in to sync again.');
     if (this.session.expiresAt < Date.now() + 60_000) await this.refresh();
     if (!this.active(generation)) throw new Error('Sync stopped.');
-    try { return await this.request(path, body); }
+    try { return await this.request(path, body, this.session?.accessToken ?? null, options); }
     catch (error) {
       if (!(error instanceof CloudHttpError) || error.status !== 401) throw error;
       if (!this.active(generation)) throw new Error('Sync stopped.');
       await this.refresh();
       if (!this.active(generation)) throw new Error('Sync stopped.');
-      return this.request(path, body);
+      return this.request(path, body, this.session?.accessToken ?? null, options);
     }
   }
-  get canShare() { return this.status.signedIn && !this.custom && process.env.EXPO_PUBLIC_POMELO_COLLABORATION === 'true'; }
+  get canShare() { return this.status.signedIn && !this.custom; }
   async collaborate(action: string, data: Record<string, unknown> = {}) {
-    if (!this.canShare) throw new Error('Collaboration requires an enabled Seed account.');
+    if (!this.status.signedIn || this.custom) throw new Error('Collaboration requires a Seed account.');
     const generation = this.generation;
     const result = await this.authorized('/rest/v1/rpc/pomelo_collaborate', { p_action: action, p_data: data });
     if (!this.active(generation)) throw new Error('Cloud access stopped.');
     return result;
   }
+  private async uploadBackgroundAsset(value: string): Promise<void> {
+    const parsed = readBackgroundAssetBytes(value);
+    const data = await parsed;
+    if (!data) return;
+    const { asset, bytes, contentType } = data;
+    const path = `/storage/v1/object/${backgroundAssetPath(this.session!.owner, asset)}`;
+    try {
+      await this.authorized(path, null, { method: 'POST', rawBody: bytes as unknown as BodyInit, contentType, responseLimit: 4096 });
+    } catch (error) {
+      // Idempotent sync: object may already exist from this or another device.
+      if (error instanceof CloudHttpError && (error.status === 400 || error.status === 409)) return;
+      throw error;
+    }
+  }
+
+  async ensureBackgroundAsset(value: string): Promise<string | undefined> {
+    const asset = parseCloudImageBackground(value);
+    if (!asset || !this.session || !this.consent) return undefined;
+    const file = localBackgroundFile(asset);
+    if (file.exists) return file.uri;
+    const path = `/storage/v1/object/${backgroundAssetPath(this.session.owner, asset)}`;
+    const bytes = await this.authorized(path, null, { method: 'GET', binary: true, responseLimit: MAX_BACKGROUND_BYTES, accept: contentTypeForExt(asset.ext) ?? '*/*' }) as Uint8Array;
+    if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > MAX_BACKGROUND_BYTES) throw new Error('Invalid background image.');
+    // Write atomically-ish by writing then returning file URI.
+    file.write(bytes);
+    return file.uri;
+  }
+
+  private async syncBackgroundAssets(): Promise<void> {
+    const pending = await getPendingNotes();
+    const seen = new Set<string>();
+    for (const entry of pending) {
+      const bg = entry.note.background;
+      const ref = parseCloudImageBackground(bg);
+      if (!ref || seen.has(ref.value)) continue;
+      seen.add(ref.value);
+      await this.uploadBackgroundAsset(ref.value);
+    }
+  }
+
   /** Sends only the aggregate notebook size and this platform’s connection label. */
   private async reportUsage(force: boolean): Promise<void> {
     if (!this.session || this.custom || !this.consent) return;
@@ -474,6 +516,14 @@ export class SeedCloudClient {
         const pending = (await getPendingNotes()).slice(0, this.pushLimit);
         if (!allowed()) return;
         if (pending.length) {
+          const seenBg = new Set<string>();
+          for (const entry of pending) {
+            const ref = parseCloudImageBackground(entry.note.background);
+            if (!ref || seenBg.has(ref.value)) continue;
+            seenBg.add(ref.value);
+            await this.uploadBackgroundAsset(ref.value);
+            if (!allowed()) return;
+          }
           let value: unknown;
           try {
             value = await this.authorized('/rest/v1/rpc/pomelo_sync_push', {

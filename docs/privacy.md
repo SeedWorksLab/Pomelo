@@ -19,9 +19,15 @@ third-party analytics, crash uploaders or remote fonts. After signing in to a
 Seed account, Pomelo reports the connection and aggregate notebook size to Seed
 Cloud as described below.
 User-selected background images are copied into private
-app storage using the system image picker; they are never uploaded. Bundled
-Pomelo artwork is local. Removing a background does not immediately erase its
-local image file, so unsaved changes cannot invalidate another note's image.
+app storage using the system image picker. Bundled Pomelo artwork is local.
+If sync is enabled, a selected note background image may be uploaded only to
+the selected sync server's user-owned private storage bucket after explicit
+sync opt-in, and only so the same signed-in account can show it on another
+device. The upload uses a bounded image file, a stable background reference in
+the synced note, and an exact per-user storage path. No other remote note
+assets or arbitrary URLs are loaded. Removing a background does not immediately
+erase its local image file, so unsaved changes cannot invalidate another note's
+image.
 The image picker does not request camera, microphone, or broad storage access.
 Its optional Play Services picker-backport declaration is removed by a local
 Expo configuration plugin; Android's system picker/fallback is used instead.
@@ -50,7 +56,9 @@ end-to-end encryption.
 
 A custom instance must provide compatible Pomelo sync endpoints and per-user
 access controls, including the notebook-entity RPCs in addition to note/project
-sync. Accept a public publishable key, never a service-role key.
+sync. For custom background image sync it must also provide the bounded
+`pomelo-backgrounds` Storage bucket and owner-scoped object RLS policies from
+`../Supabase`. Accept a public publishable key, never a service-role key.
 Allow only the confirmed HTTPS origin and the required Auth and Pomelo RPC
 paths. A server setting is not permission to contact arbitrary URLs. Do not
 follow redirects. Bind sessions and sync state to the exact origin and account;
@@ -76,11 +84,25 @@ a stable device identifier. Custom Supabase servers never receive the report
 because they do not host the SeedWorks account registry. A reporting failure is
 ignored and never blocks local saving or note sync.
 
+### Custom background image sync
+
+When sync is enabled, Pomelo may upload a user-selected note background image to
+the selected server's private `pomelo-backgrounds` Storage bucket. The object
+path is limited to `<authenticated user id>/<background asset uuid>.<ext>`,
+where the asset id is a random UUID and the extension is one of `jpg`, `png`, or
+`webp`. Uploads/downloads require the signed-in user's session, explicit sync
+consent, the exact configured server origin, content-type/size checks, and no
+redirects. The synced note stores only the stable `cloud-image:` reference and
+opacity; it never stores a public URL or another user's path. Other devices
+download the image only for the same signed-in account and cache it locally.
+
 ### Sync transport
 
 `src/cloud/network-policy.ts` permits only the exact official or user-confirmed
-HTTPS origin, narrow Auth endpoints, the Pomelo note/project/notebook RPCs and
-the shared Seed usage report. The notebook paths are
+HTTPS origin, narrow Auth endpoints, the Pomelo note/project/notebook RPCs,
+the shared Seed usage report, and exact user-owned background image object
+paths under `/storage/v1/object/pomelo-backgrounds/<owner>/<uuid>.<ext>`.
+The notebook paths are
 `/rest/v1/rpc/pomelo_notebook_sync_push` and
 `/rest/v1/rpc/pomelo_notebook_sync_pull`. It rejects URL credentials, alternate
 ports/hosts, fragments, unknown paths and queries other than exact Auth
@@ -119,9 +141,11 @@ The SQL handoff is `release-plans/seed-cloud-backend.md`; its additive upgrade
 adds notebook/section tables and RPCs plus optional note `notebookSectionId`
 membership without replacing deployed note or project sync. This change does not
 modify or deploy that backend. No E2EE is implemented; cloud plaintext access is
-disclosed before opt-in. Imported images, device preferences, labels and
+disclosed before opt-in. Device preferences, labels and
 per-view display modes are not synced. Bundled image background identifiers sync
-as portable names; imported image files stay on the device. Note, notebook and section deletion state
+as portable names. Custom background images sync only as user-owned image files
+on the selected sync server after explicit sync opt-in, using the bounded
+Storage path allowlist; they are never sent to GitHub or unrelated services. Note, notebook and section deletion state
 (and notebook trash state) sync as tombstones so devices agree; local recoverable
 Trash presentation remains device-local. Checklist indentation syncs for every
 synced checklist note; text formatting and note color sync only for notes

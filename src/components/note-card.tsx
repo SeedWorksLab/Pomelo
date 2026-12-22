@@ -4,7 +4,9 @@ import { Animated, Image, Platform, Pressable, StyleSheet, View, type GestureRes
 import { Card, Checkbox, Text } from 'react-native-paper';
 import type { Label, NoteDisplayMode, NotePreview } from '../models/note';
 import { useAppTheme } from '../theme';
-import { backgroundColor, backgroundImage, defaultImageOpacity, localImageOptions } from '../theme/backgrounds';
+import { backgroundColor, backgroundImage, defaultImageOpacity, localImageOptions, parseCloudImageBackground } from '../theme/backgrounds';
+import { localUriForBackgroundAsset } from '../cloud/background-assets';
+import { useCloud } from '../cloud/provider';
 import { usePreferences } from '../theme/preferences';
 import { WebNoteDrag } from './web-note-drag';
 import { textFormatStyle } from '../services/text-format';
@@ -94,7 +96,20 @@ export const NoteCard = memo(function NoteCard({ note, label, width, displayMode
     if (canceled) onCancel(note.uuid);
     else void onDrop(note.uuid, event.nativeEvent.pageX, event.nativeEvent.pageY);
   };
-  const image = backgroundImage(note.background);
+  const cloud = useCloud();
+  const [resolved, setResolved] = useState<string | undefined>(() => localUriForBackgroundAsset(note.background));
+  useEffect(() => {
+    const ref = parseCloudImageBackground(note.background);
+    if (!ref) { setResolved(undefined); return; }
+    const local = localUriForBackgroundAsset(note.background);
+    if (local) { setResolved(local); return; }
+    if (!cloud.signedIn) return;
+    let active = true;
+    void cloud.client.ensureBackgroundAsset(note.background).then((uri) => { if (active) setResolved(uri); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [cloud.client, cloud.signedIn, note.background]);
+  const custom = localImageOptions(note.background, resolved);
+  const image = custom?.pending ? undefined : backgroundImage(note.background, resolved);
   const color = note.background === 'default' ? theme.colors.surface : backgroundColor(note.background) ?? theme.colors.surface;
   const ink = prefersLightInk(color) ? lightColors.onPrimary : lightColors.onSurface;
   const content = <View style={{ padding: rows ? theme.spacing[2] : theme.spacing[3],
@@ -184,7 +199,7 @@ export const NoteCard = memo(function NoteCard({ note, label, width, displayMode
         minHeight: displayMode === 'compact' ? 72 : titleOnly ? 56 : undefined,
         borderColor, borderWidth: selected ? 2 : 1 }}>
        {image && <View pointerEvents="none" style={StyleSheet.absoluteFill}><Image source={image} resizeMode="cover"
-         style={{ width: '100%', height: '100%', opacity: localImageOptions(note.background)?.opacity ?? defaultImageOpacity }} /></View>}
+         style={{ width: '100%', height: '100%', opacity: custom?.opacity ?? defaultImageOpacity }} /></View>}
        {content}
        {showCheckbox && <Pressable
          accessibilityRole="checkbox"

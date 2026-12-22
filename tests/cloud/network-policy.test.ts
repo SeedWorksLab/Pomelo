@@ -17,6 +17,14 @@ describe('Seed Cloud boundary', () => {
     expect(() => assertSeedCloudRequest(`${SEED_CLOUD_ORIGIN}/auth/v1/logout?scope=local`, true)).not.toThrow();
   });
 
+  it('permits only the owner’s bounded background image storage paths', () => {
+    const owner = '928d18a6-39fa-4e21-a2ab-071d493a6729';
+    const ok = `${SEED_CLOUD_ORIGIN}/storage/v1/object/pomelo-backgrounds/${owner}/9a788c1e-361b-420c-95ec-23c3ea02bbf5.jpg`;
+    expect(() => assertSeedCloudRequest(ok, true, undefined, false, owner)).not.toThrow();
+    expect(() => assertSeedCloudRequest(ok, true, undefined, false, null)).toThrow();
+    expect(() => assertSeedCloudRequest(ok, true, undefined, false, '11111111-1111-4111-8111-111111111111')).toThrow();
+  });
+
   it.each([
     'https://google.com/rest/v1/notes',
     'http://qslmlcvskctvyngofipe.supabase.co/rest/v1/notes',
@@ -26,6 +34,9 @@ describe('Seed Cloud boundary', () => {
     `${SEED_CLOUD_ORIGIN}/rest/v1/notes?redirect=https://example.com`,
     `${SEED_CLOUD_ORIGIN}/rest/v1/notes#fragment`,
     `${SEED_CLOUD_ORIGIN}/storage/v1/object/secret`,
+    `${SEED_CLOUD_ORIGIN}/storage/v1/object/pomelo-backgrounds/928d18a6-39fa-4e21-a2ab-071d493a6729/not-a-uuid.jpg`,
+    `${SEED_CLOUD_ORIGIN}/storage/v1/object/pomelo-backgrounds/928d18a6-39fa-4e21-a2ab-071d493a6729/9a788c1e-361b-420c-95ec-23c3ea02bbf5.exe`,
+    `${SEED_CLOUD_ORIGIN}/storage/v1/object/other-bucket/928d18a6-39fa-4e21-a2ab-071d493a6729/9a788c1e-361b-420c-95ec-23c3ea02bbf5.jpg`,
     `${SEED_CLOUD_ORIGIN}/functions/v1/arbitrary`,
     `${SEED_CLOUD_ORIGIN}/rest/v1/notes`,
     `${SEED_CLOUD_ORIGIN}/rest/v1/rpc/pomelo_sync_pull?user_id=someone`,
@@ -37,7 +48,7 @@ describe('Seed Cloud boundary', () => {
     'file:///rest/v1/notes',
     'not a URL',
   ])('rejects %s', (url) => {
-    expect(() => assertSeedCloudRequest(url, true)).toThrow();
+    expect(() => assertSeedCloudRequest(url, true, undefined, false, '928d18a6-39fa-4e21-a2ab-071d493a6729')).toThrow();
   });
 });
 

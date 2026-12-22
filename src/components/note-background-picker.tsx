@@ -1,6 +1,9 @@
 import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Icon, Text } from 'react-native-paper';
-import { backgrounds, imageBackgrounds, localImageOptions } from '../theme/backgrounds';
+import { useEffect, useState } from 'react';
+import { backgrounds, imageBackgrounds, localImageOptions, parseCloudImageBackground } from '../theme/backgrounds';
+import { localUriForBackgroundAsset } from '../cloud/background-assets';
+import { useCloud } from '../cloud/provider';
 import { useAppTheme } from '../theme';
 
 export function NoteBackgroundPicker({ value, disabled, onSelect, onColor, onImage, onOpacity }: {
@@ -11,7 +14,18 @@ export function NoteBackgroundPicker({ value, disabled, onSelect, onColor, onIma
   const size = theme.spacing[10];
   const circle = { width: size, height: size, borderRadius: theme.radii.pill };
   const contents = { gap: theme.spacing[2], paddingVertical: theme.spacing[1] };
-  const customImage = localImageOptions(value);
+  const cloud = useCloud();
+  const [downloaded, setDownloaded] = useState<string | undefined>();
+  const local = localUriForBackgroundAsset(value);
+  const resolved = local ?? downloaded;
+  useEffect(() => {
+    const ref = parseCloudImageBackground(value);
+    if (!ref || localUriForBackgroundAsset(value) || !cloud.signedIn) return;
+    let active = true;
+    void cloud.client.ensureBackgroundAsset(value).then((uri) => { if (active) setDownloaded(uri); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [cloud.client, cloud.signedIn, value]);
+  const customImage = localImageOptions(value, resolved);
   const swatch = (label: string, selected: boolean, onPress: () => void, child: React.ReactNode, color = theme.colors.surface) =>
     <Pressable key={label} accessibilityLabel={label} accessibilityRole="button" accessibilityState={{ selected, disabled }}
       disabled={disabled} onPress={onPress} style={[circle, styles.swatch, {
@@ -29,7 +43,7 @@ export function NoteBackgroundPicker({ value, disabled, onSelect, onColor, onIma
     <ScrollView horizontal automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="always" contentContainerStyle={contents}>
       {Object.entries(imageBackgrounds).map(([id, source], index) => swatch(`Background ${index + 1}`, id === value,
         () => onSelect(id), <Image source={source} resizeMode="cover" style={styles.picture} />))}
-      {swatch('Choose a picture from this device', !!customImage, onImage, customImage ?
+      {swatch('Choose a picture from this device', !!parseCloudImageBackground(value) || !!customImage, onImage, customImage ?
         <Image source={{ uri: customImage.uri }} resizeMode="cover" style={styles.picture} /> :
         <Icon source="image-plus" size={22} />)}
       {customImage && <Button compact disabled={disabled} onPress={onOpacity}>

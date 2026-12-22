@@ -5,7 +5,7 @@ import { ActivityIndicator, Button, Checkbox, Dialog, IconButton, Portal, Text }
 import { NoteEditorFrame } from '../components/note-editor-frame';
 import { AutoDismissTextInput } from '../components/auto-dismiss-text-input';
 import { WrappingTextInput } from '../components/wrapping-text-input';
-import { getNote, moveNoteToMain, moveNoteToPhase, moveNoteToSection, saveNoteDraft, setNoteTrashed } from '../database/notes';
+import { getNote, moveNoteToMain, moveNoteToPhase, moveNoteToSection, publishSharedStyle, saveNoteDraft, setNoteTrashed } from '../database/notes';
 import { getLabels } from '../database/labels';
 import { getPhases, getProjects } from '../database/projects';
 import { getNotebooks, getSections } from '../database/notebooks';
@@ -13,7 +13,8 @@ import { NOTE_LIMITS, type ChecklistItem, type Label, type Note, type NoteInput,
 import { NoteAutosave, type SaveStatus } from '../services/note-autosave';
 import { NoteHistory, type EditorDraft } from '../services/note-history';
 import { useAppTheme } from '../theme';
-import { backgroundColor, backgroundImage, defaultImageOpacity, localImageOptions, withImageOpacity } from '../theme/backgrounds';
+import { backgroundColor, backgroundImage, defaultImageOpacity, localImageOptions, parseCloudImageBackground, withImageOpacity } from '../theme/backgrounds';
+import { localUriForBackgroundAsset } from '../cloud/background-assets';
 import { importBackground } from '../integrations/local-images';
 import { backspaceEmptyChecklistItem, changeIndent, checklistGroupEnd, deleteCompleted, insertItemAfter, moveChecklistGroup, removeChecklistItem, setGroupDone, splitChecklist, uncheckAll, updateItem } from '../services/checklist-service';
 import { checklistAutoScrollStep, checklistDropTarget, idleDrag, type ChecklistDragState, type Point } from '../services/checklist-drag';
@@ -213,6 +214,10 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
   const [error, setError] = useState<string | null>(null);
   const [savingExit, setDisabled] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareEmail, setShareEmail] = useState('');
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState('');
   const [shareRole, setShareRole] = useState(shared?.initial.role);
   const [shareUnavailable, setShareUnavailable] = useState(false);
   const [sharedSession] = useState(() => shared ? new SharedEditSession(client, shared.id, shared.initial.record) : null);
@@ -544,15 +549,26 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
       hide();
     };
   }, [autosave, closeMore, leave, moreMounted]);
+  const [downloadedBackgroundUri, setDownloadedBackgroundUri] = useState<string | undefined>();
+  const localBackgroundUri = localUriForBackgroundAsset(background);
+  const resolvedBackgroundUri = localBackgroundUri ?? downloadedBackgroundUri;
+  useEffect(() => {
+    let active = true;
+    const asset = parseCloudImageBackground(background);
+    if (!asset || localUriForBackgroundAsset(background) || !cloud.signedIn) return () => { active = false; };
+    void cloud.client.ensureBackgroundAsset(background).then((uri) => { if (active) setDownloadedBackgroundUri(uri); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [background, cloud.client, cloud.signedIn]);
+
   const pickImage = async () => {
-    if (shared) { setError('Personal pictures aren’t uploaded to shared notes. Choose a built-in picture instead.'); return; }
+    if (shared) { setError('Background images can’t be attached to shared notes. Choose a built-in picture instead.'); return; }
     try {
       const uri = await importBackground();
       if (uri) setBackground(uri);
     } catch { setError('Could not import image. Choose a local image smaller than 20 MB.'); }
   };
-  const image = backgroundImage(background);
-  const customImage = localImageOptions(background);
+  const customImage = localImageOptions(background, resolvedBackgroundUri);
+  const image = customImage?.pending ? undefined : backgroundImage(background, resolvedBackgroundUri);
   const surface = (background !== 'default' && !image ? backgroundColor(background) : undefined) ?? theme.colors.surface;
   const lightIcons = prefersLightInk(surface);
   const ink = lightIcons ? lightColors.onPrimary : lightColors.onSurface;
@@ -704,6 +720,11 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
           <View style={styles.fill} />
           {!shared && autosave.uuid && <IconButton icon={isPinned ? 'pin' : 'pin-outline'} iconColor={ink} accessibilityLabel={isPinned ? 'Unpin note' : 'Pin note'}
             disabled={disabled} onPress={async () => { try { const { setNoteFlag } = await import('../database/notes'); await setNoteFlag(autosave.uuid!, 'pinned', !isPinned); setIsPinned(!isPinned); } catch { setError('Could not update pin.'); } }} style={styles.roundedSquare} />}
+          {!shared && autosave.uuid && <IconButton icon="share-variant-outline" iconColor={ink} accessibilityLabel="Share note"
+            disabled={disabled} onPress={() => {
+              if (!cloud.client.canShare) { setShareError('Sign in to a Seed account to share notes.'); setShareOpen(true); return; }
+              setShareError(''); setShareOpen(true);
+            }} style={styles.roundedSquare} />}
           {!shared && autosave.uuid && <IconButton icon="archive-outline" iconColor={ink} accessibilityLabel={isArchived ? 'Unarchive note' : 'Archive note'}
             disabled={disabled} onPress={async () => { try { const { setNoteFlag } = await import('../database/notes'); await setNoteFlag(autosave.uuid!, 'archived', !isArchived); setIsArchived(!isArchived); } catch { setError('Could not update archive.'); } }} style={styles.roundedSquare} />}
        </View>
@@ -788,6 +809,35 @@ function NoteEditor({ note, newKind, initialLabelId, initialWorkspace, projectPh
         </View>}
         <Portal>
           {membersOpen && autosave.uuid && <CollaboratorsDialog uuid={autosave.uuid} onClose={() => setMembersOpen(false)} />}
+          <Dialog visible={shareOpen} onDismiss={() => { if (!shareBusy) { setShareOpen(false); setShareError(''); } }}>
+            <Dialog.Title>Share note</Dialog.Title>
+            <Dialog.Content style={{ gap: 8 }}>
+              <Text>Enter a Seed account email. They will get an in-app invite and can accept or reject it.</Text>
+              <AutoDismissTextInput label="Email address" autoCapitalize="none" keyboardType="email-address" autoCorrect={false}
+                value={shareEmail} onChangeText={setShareEmail} maxLength={254} disabled={shareBusy} />
+              {!!shareError && <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.error }}>{shareError}</Text>}
+            </Dialog.Content>
+            <Dialog.Actions>
+              <Button disabled={shareBusy} onPress={() => { setShareOpen(false); setShareError(''); }}>Cancel</Button>
+              <Button loading={shareBusy} disabled={shareBusy || !cloud.client.canShare || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(shareEmail.trim())}
+                onPress={() => {
+                  const id = autosave.uuid;
+                  if (!id) return;
+                  setShareBusy(true); setShareError('');
+                  void (async () => {
+                    try {
+                      await publishSharedStyle(id);
+                      await client.sync();
+                      await client.collaborate('invite', { uuid: id, email: shareEmail.trim(), role: 'editor' });
+                      setShareEmail('');
+                      setShareOpen(false);
+                    } catch (e) {
+                      setShareError(e instanceof Error && e.message ? e.message : 'Could not share this note. Check the email, your connection, and that sync is signed in.');
+                    } finally { setShareBusy(false); }
+                  })();
+                }}>Share</Button>
+            </Dialog.Actions>
+          </Dialog>
          <Dialog visible={labelsOpen} onDismiss={() => setLabelsOpen(false)}>
            <Dialog.Title>Choose a label</Dialog.Title>
            <Dialog.ScrollArea style={{ maxHeight: 300 }}><ScrollView>

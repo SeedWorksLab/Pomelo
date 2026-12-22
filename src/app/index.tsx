@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, Keyboard, LayoutAnimation, Platform, Pressable, StyleSheet, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import { Animated, AppState, Keyboard, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router, useNavigation } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -26,6 +26,8 @@ import { getNoteGridLayout } from '../services/note-grid';
 import { getNoteDisplayMode, nextNoteDisplayMode } from '../services/note-display';
 import { onNotesChanged } from '../services/note-events';
 import { useCloud } from '../cloud/provider';
+import { parseShares, readSharedNote, asEditorNote, type ShareEntry } from '../cloud/collaboration';
+import { canvasPreview, emptyCanvas } from '../services/canvas-doc';
 import { AddNoteActions } from '../components/add-note-actions';
 import { QuickNoteComposer } from '../components/quick-note-composer';
 import { AccountMenu } from '../components/account-menu';
@@ -46,6 +48,24 @@ export default function NotesScreen() {
   const wide = width >= 600;
   const cloud = useCloud();
   const { preferences, displayModes, updateDisplayMode } = usePreferences();
+  const showSharing = cloud.client.canShare && cloud.signedIn;
+  const [inviteRows, setInviteRows] = useState<ShareEntry[]>([]);
+  const invites = useMemo(() => showSharing ? inviteRows.filter((entry) => !entry.accepted) : [], [showSharing, inviteRows]);
+  const sharedAccepted = useMemo(() => showSharing ? inviteRows.filter((entry) => entry.accepted) : [], [showSharing, inviteRows]);
+  const [inviteBusy, setInviteBusy] = useState<string | null>(null);
+  useEffect(() => {
+    if (!showSharing) return;
+    let active = true;
+    const load = async () => {
+      try {
+        const rows = parseShares(await cloud.client.collaborate('inbox'));
+        if (active) setInviteRows(rows);
+      } catch { /* ignore - invitations refresh on next open */ }
+    };
+    void load();
+    const timer = setInterval(() => { void load(); }, 12_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [cloud.client, showSharing]);
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState(false);
   const drawerWidthPx = Math.min(320, width * 0.8);
@@ -119,6 +139,7 @@ export default function NotesScreen() {
   const filter = useMemo(() => labelId ? { labelId } : section === 'trash' ? 'trash' : section === 'archive' ? true : { workspace }, [labelId, section, workspace]);
   const canMove = section === 'notes' || section === 'archive';
   const [notes, setNotes] = useState<NotePreview[]>([]);
+  const [sharedNotes, setSharedNotes] = useState<NotePreview[]>([]);
   const { gridRef, register, hover, layoutChanged, cancel, release, preview, dragging, dragId, dragShift } = useNoteDropPreview(notes);
 
   // Android edge swipe uses the View responder directly: children still get first refusal.
@@ -192,7 +213,15 @@ export default function NotesScreen() {
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const cardDisplay = useMemo(() => ({ width: grid.cardWidth, preview, reducedMotion, labelsById, displayMode, dragId, dragShift, selectionMode, selectedIds }),
     [grid.cardWidth, preview, reducedMotion, labelsById, displayMode, dragId, dragShift, selectionMode, selectedIds]);
-  const displayNotes = preview && dragId ? planNoteMove(notes, dragId, preview.direction)?.notes ?? notes : notes;
+  const mergedNotes = useMemo(() => {
+    if (section !== 'notes') return notes;
+    const needle = search.trim().toLowerCase();
+    const filteredShared = needle
+      ? sharedNotes.filter((note) => (note.title || '').toLowerCase().includes(needle) || note.preview.toLowerCase().includes(needle))
+      : sharedNotes;
+    return [...filteredShared, ...notes];
+  }, [notes, sharedNotes, search, section]);
+  const displayNotes = preview && dragId ? planNoteMove(mergedNotes, dragId, preview.direction)?.notes ?? mergedNotes : mergedNotes;
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(query), 200);
@@ -254,6 +283,25 @@ export default function NotesScreen() {
     if (source === 'cloud') void refresh();
   }), [refresh, refreshMeta]);
 
+  useEffect(() => {
+    if (!showSharing || section !== 'notes') return;
+    let active = true;
+    void (async () => {
+      const rows = await Promise.all(sharedAccepted.map(async (entry) => {
+        try {
+          const shared = await readSharedNote(cloud.client, entry.id);
+          const note = asEditorNote(shared.record.note);
+          const preview = note.kind === 'checklist'
+            ? note.items.slice(0, NOTE_LIMITS.preview).map((item) => `${item.indented ? '  ' : ''}${item.done ? '☑' : '☐'} ${item.text}`).join('\n').slice(0, NOTE_LIMITS.preview)
+            : note.kind === 'canvas' ? canvasPreview(note.canvas ?? emptyCanvas()) : note.body.slice(0, NOTE_LIMITS.preview);
+          return { ...note, preview, sharedId: entry.id, sharedRole: shared.role } as NotePreview;
+        } catch { return null; }
+      }));
+      if (active) setSharedNotes(rows.filter((row): row is NotePreview => !!row));
+    })();
+    return () => { active = false; };
+  }, [cloud.client, showSharing, sharedAccepted, section]);
+
   const loadMore = async () => {
     if (!hasMore || loading || paging.current || moving.current) return;
     paging.current = true;
@@ -271,8 +319,10 @@ export default function NotesScreen() {
   };
 
   const openNote = useCallback((uuid: string) => {
+    const shared = mergedNotes.find((note) => note.uuid === uuid && note.sharedId);
+    if (shared?.sharedId) { router.push({ pathname: '/note', params: { shared: shared.sharedId } }); return; }
     router.push({ pathname: '/note', params: { uuid } });
-  }, []);
+  }, [mergedNotes]);
 
   const cycleDisplayMode = useCallback(() => {
     void updateDisplayMode(section, nextNoteDisplayMode(displayMode))
@@ -326,21 +376,24 @@ export default function NotesScreen() {
   const clearSelection = useCallback(() => setSelectedIds([]), []);
 
   const bulkPin = useCallback(async () => {
-    if (!selectedIds.length) return;
-    try { await setNotesFlag(selectedIds, 'pinned', true); clearSelection(); await refresh(); }
+    const ids = selectedIds.filter((id) => !sharedNotes.some((note) => note.uuid === id));
+    if (!ids.length) { clearSelection(); return; }
+    try { await setNotesFlag(ids, 'pinned', true); clearSelection(); await refresh(); }
     catch { setError('Could not update the notes. Please try again.'); }
-  }, [selectedIds, clearSelection, refresh]);
+  }, [selectedIds, sharedNotes, clearSelection, refresh]);
   const bulkArchive = useCallback(async () => {
-    if (!selectedIds.length) return;
-    try { await setNotesFlag(selectedIds, 'archived', section !== 'archive'); clearSelection(); await refresh(); }
+    const ids = selectedIds.filter((id) => !sharedNotes.some((note) => note.uuid === id));
+    if (!ids.length) { clearSelection(); return; }
+    try { await setNotesFlag(ids, 'archived', section !== 'archive'); clearSelection(); await refresh(); }
     catch { setError('Could not update the notes. Please try again.'); }
-  }, [selectedIds, section, clearSelection, refresh]);
+  }, [selectedIds, sharedNotes, section, clearSelection, refresh]);
   const bulkDelete = useCallback(async () => {
-    if (!selectedIds.length) return;
+    const ids = selectedIds.filter((id) => !sharedNotes.some((note) => note.uuid === id));
+    if (!ids.length) { clearSelection(); return; }
     if (section === 'trash') { setBulkErase(true); return; }
-    try { await setNotesTrashed(selectedIds, true); clearSelection(); await refresh(); }
+    try { await setNotesTrashed(ids, true); clearSelection(); await refresh(); }
     catch { setError('Could not update trash. Try again.'); }
-  }, [selectedIds, section, clearSelection, refresh]);
+  }, [selectedIds, sharedNotes, section, clearSelection, refresh]);
 
   const openProject = useCallback((id: string) => {
     setSection(`project:${id}`);
@@ -430,9 +483,45 @@ export default function NotesScreen() {
             {t(cloud.offline ? 'offline' : cloud.error ? 'syncError' : cloud.busy || !cloud.lastSyncedAt ? 'syncing' : 'synced')}
             {!cloud.offline && cloud.error ? ` · ${cloud.error}` : ''}
           </Text>}
+          <Portal>
+            <Dialog visible={section === 'notes' && invites.length > 0} dismissable={false}>
+              <Dialog.Title>Shared note invitation</Dialog.Title>
+              <Dialog.ScrollArea style={{ maxHeight: 320 }}>
+                <ScrollView>
+                  {invites.map((entry) => <View key={entry.id} style={{ gap: 4, paddingVertical: 8 }}>
+                    <Text variant="bodyMedium">{entry.title || 'Untitled note'}</Text>
+                    <Text variant="bodySmall">{entry.email} · {entry.role === 'viewer' ? 'Viewer' : 'Editor'}</Text>
+                    <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                      <Button mode="contained" compact disabled={inviteBusy === entry.id} onPress={() => {
+                        setInviteBusy(entry.id);
+                        void (async () => {
+                          try {
+                            await cloud.client.collaborate('accept', { id: entry.id });
+                            setInviteRows((prev) => prev.filter((item) => item.id !== entry.id));
+                            setInviteRows((prev) => prev.map((item) => item.id === entry.id ? { ...item, accepted: true } : item));
+                            await refresh();
+                          } catch { setError('Could not accept the invitation.'); }
+                          finally { setInviteBusy(null); }
+                        })();
+                      }}>Accept</Button>
+                      <Button compact disabled={inviteBusy === entry.id} onPress={() => {
+                        setInviteBusy(entry.id);
+                        void (async () => {
+                          try {
+                            await cloud.client.collaborate('leave', { id: entry.id });
+                            setInviteRows((prev) => prev.filter((item) => item.id !== entry.id));
+                          } catch { setError('Could not decline the invitation.'); }
+                          finally { setInviteBusy(null); }
+                        })();
+                      }}>Reject</Button>
+                    </View>
+                  </View>)}
+                </ScrollView>
+              </Dialog.ScrollArea>
+            </Dialog>
+          </Portal>
           {section === 'notes' && <QuickNoteComposer workspace={workspace} labelId={labelId} onCreated={() => { void refresh(); }} onError={setError} />}
-          {cloud.client.canShare && section === 'notes' && <Button icon="account-multiple-outline"
-            style={{ alignSelf: 'flex-start' }} onPress={() => router.push('./shared')}>{t('shared')}</Button>}
+
           {section === 'notes' && !wide && <View style={{ alignSelf: 'stretch', paddingVertical: theme.spacing[1] }}>
             <SegmentedButtons value={workspace} onValueChange={(v) => setWorkspace(v as Workspace)}
               density="small"
@@ -503,13 +592,16 @@ export default function NotesScreen() {
           contentContainerStyle={{ padding: theme.spacing[2], paddingBottom: 100 }}
           onScroll={layoutChanged}
           extraData={cardDisplay}
-           renderItem={({ item }) => <NoteCard note={item} label={item.labelId ? labelsById.get(item.labelId) : undefined}
+           renderItem={({ item }) => {
+             const shared = !!item.sharedId;
+             return <NoteCard note={item} label={item.labelId ? labelsById.get(item.labelId) : undefined}
              width={grid.cardWidth} displayMode={displayMode} onOpen={openNote} onFlag={changeFlag} onMove={reorder}
              onDrop={drop} onHover={animateHover} onCancel={cancel} onRegister={register} reducedMotion={reducedMotion}
-             canMove={canMove} onTrash={onTrash}
-            insertAt={preview?.target === item.uuid ? (preview.after ? 'bottom' : 'top') : undefined}
-            dragShift={item.uuid === dragId ? dragShift : undefined}
-            selected={selectedSet.has(item.uuid)} selectionMode={selectionMode} onSelectToggle={toggleSelect} />}
+             canMove={canMove && !shared} onTrash={onTrash}
+            insertAt={!shared && preview?.target === item.uuid ? (preview.after ? 'bottom' : 'top') : undefined}
+            dragShift={!shared && item.uuid === dragId ? dragShift : undefined}
+            selected={selectedSet.has(item.uuid)} selectionMode={selectionMode && !shared} onSelectToggle={shared ? undefined : toggleSelect} />;
+           }}
           ListEmptyComponent={<Text variant="bodyLarge">
              {search || labelId ? 'No matching notes.' : section === 'trash' ? 'Trash is empty.' :
                section === 'archive' ? 'No archived notes.' : 'A little space for your thoughts. Create your first note.'}

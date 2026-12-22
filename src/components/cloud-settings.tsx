@@ -53,7 +53,7 @@ export function CloudSettings() {
   };
   return <View style={{ gap: theme.spacing[3] }}>
     <Text variant="titleMedium">Note sync</Text>
-    <Text>Optional sync for note titles, text, checklists, pin/archive state, ordering and built-in backgrounds. Imported images stay on this device.</Text>
+    <Text>Optional sync for note titles, text, checklists, pin/archive state, ordering and built-in backgrounds. If you choose a custom note background image, that image file is uploaded only to the selected sync server after consent so your other signed-in devices can show it.</Text>
     <Text>Cloud content is not end-to-end encrypted. Conflicting text edits are kept as “conflict copy” notes; independent checklist items merge. Sharing is not enabled.</Text>
     {cloud.signedIn ? <>
       <Text>Signed in as {cloud.username}</Text>
@@ -94,7 +94,7 @@ export function CloudSettings() {
         autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" disabled={cloud.busy} />
       <AutoDismissTextInput label="Password" accessibilityLabel="Seed account password" value={password} onChangeText={setPassword}
         secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="current-password" disabled={cloud.busy} />
-      <Checkbox.Item label="Allow sync and upload this notebook to the selected server"
+      <Checkbox.Item label="Allow sync and upload this notebook and selected background images to the selected server"
         accessibilityLabel="Consent to sync" status={consent ? 'checked' : 'unchecked'}
         onPress={() => setConsent(!consent)} disabled={!host || cloud.busy || loading} />
       <Button mode="contained" onPress={() => void signIn()} loading={cloud.busy}

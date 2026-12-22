@@ -59,6 +59,8 @@ export interface CanvasDoc { version: 1; strokes: CanvasStroke[]; texts: CanvasT
 
 export interface NotePreview extends Omit<Note, 'body'> {
   preview: string;
+  sharedId?: string;
+  sharedRole?: 'viewer' | 'editor';
 }
 
 export const NOTE_LIMITS = { title: 200, body: 100_000, preview: 280, page: 40, canvasBytes: 400_000, canvasStrokes: 3_000, canvasPoints: 120_000, canvasTexts: 200, canvasShapes: 1_000 } as const;

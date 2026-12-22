@@ -5,6 +5,7 @@ import { mergeNotes, type PendingNote, type RemoteNote, type SyncNote } from '..
 import { parseSyncNote } from '../cloud/validation';
 import { SEED_CLOUD_ORIGIN } from '../cloud/network-policy';
 import { buildSharedStyle, hasSharedAppearance } from '../cloud/shared-style';
+import { parseCloudImageBackground, sanitizeBackgroundForSync } from '../theme/backgrounds';
 import { utf8ByteLength } from '../services/text-bytes';
 import { mergeEntities, type PendingEntity, type RemoteEntity, type SyncEntity } from '../cloud/project-sync-model';
 import { parseSyncEntity } from '../cloud/project-validation';
@@ -30,8 +31,7 @@ interface SyncRow extends StoredNoteRow {
 }
 const columns = 'n.*, s.version, s.synced_version, s.remote_revision, s.base_json';
 const select = `SELECT ${columns} FROM notes n JOIN note_sync s ON s.uuid = n.uuid`;
-const portableBackground = (value: string) =>
-  ['default', 'peach', 'mint', 'lavender', 'lemon', 'pomelo', 'citrus', 'background1', 'background2', 'background3'].includes(value) ? value : 'default';
+const portableBackground = (value: string) => sanitizeBackgroundForSync(value);
 function snapshot(row: StoredNoteRow): SyncNote {
   const items = JSON.parse(row.items_json) as SyncNote['items'];
   const canvas = row.kind === 'canvas' ? (row.canvas_json || '') : undefined;
@@ -407,9 +407,16 @@ async function applyRemote(db: SQLiteDatabase, remote: RemoteNote, sent?: Pendin
   // Never propagate local filesystem/blob paths, and never erase the local image
   // merely because its portable representation is "default".
   const sharedAppearance = hasSharedAppearance(result.note.sharedStyle) ? result.note.sharedStyle : undefined;
-  const background = row && /^(file:|blob:|local-image:)/.test(row.background) && result.note.background === 'default' && !sharedAppearance?.color
-    ? row.background : sharedAppearance?.color ?? (row && !sharedAppearance
-      && portableBackground(row.background) !== row.background && result.note.background === 'default' ? row.background : result.note.background);
+  const localOnly = (value: string) => /^(file:|blob:|local-image:)/.test(value);
+  const cloud = parseCloudImageBackground(row?.background ?? '');
+  const remoteCloud = parseCloudImageBackground(result.note.background);
+  // Keep a local-only image when remote still carries the default placeholder.
+  // Keep a local cloud-image ref that points to the same synced asset (it may carry the cached local URI).
+  const background = row && localOnly(row.background) && result.note.background === 'default' && !sharedAppearance?.color
+    ? row.background
+    : cloud && remoteCloud && cloud.value === remoteCloud.value && !sharedAppearance?.color
+      ? row!.background
+      : sharedAppearance?.color ?? (row && !sharedAppearance && localOnly(row.background) && result.note.background === 'default' ? row.background : result.note.background);
   const changed = !local || JSON.stringify(local) !== JSON.stringify(result.note) || !!result.conflict;
   if (!local || JSON.stringify(local) !== JSON.stringify(result.note)) await writeNote(db, result.note, background, row?.items_json);
   // The base is the form actually stored locally; hidden placeholders are not edits.

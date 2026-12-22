@@ -125,3 +125,18 @@ it('uses only the selected host and custom key, without falling back to the Seed
   await expect(cloudRequest('//wrong.example.test', {}, null, new AbortController().signal, true, { origin, publishableKey })).rejects.toThrow();
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
+
+it('uploads bounded background image bytes only to the owner storage path', async () => {
+  const owner = '928d18a6-39fa-4e21-a2ab-071d493a6729';
+  const storage = `/storage/v1/object/pomelo-backgrounds/${owner}/9a788c1e-361b-420c-95ec-23c3ea02bbf5.jpg`;
+  fetchMock.mockResolvedValue(response([], { url: `${SEED_CLOUD_ORIGIN}${storage}`, status: 200 }));
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  await cloudRequest(storage, null, 'test-user-token', new AbortController().signal, true, undefined, false,
+    { owner, method: 'POST', rawBody: bytes as unknown as BodyInit, contentType: 'image/jpeg', responseLimit: 4096 });
+  expect(fetchMock).toHaveBeenCalledWith(`${SEED_CLOUD_ORIGIN}${storage}`, expect.objectContaining({
+    method: 'POST', redirect: 'error', credentials: 'omit',
+    headers: expect.objectContaining({ Authorization: 'Bearer test-user-token', 'Content-Type': 'image/jpeg' }),
+    body: bytes,
+  }));
+});
+

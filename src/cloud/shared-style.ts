@@ -35,10 +35,11 @@ export function parseSharedStyle(value: unknown): SharedStyle {
   return result;
 }
 export function buildSharedStyle(input: Partial<NoteInput>): SharedStyle {
+  const color = input.background && isTextColor(input.background) ? input.background : null;
   return parseSharedStyle({
     formats: Object.fromEntries(Object.entries(input.formats ?? {}).map(([key, value]) => [key,
       Object.fromEntries(Object.entries(value).filter(([, property]) => property !== undefined))])),
-    color: input.background && isTextColor(input.background) ? input.background : null,
+    color,
     indentation: input.items?.filter((item) => item.indented).map((item) => item.id) ?? [],
   });
 }

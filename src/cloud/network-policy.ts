@@ -34,22 +34,32 @@ const ALLOWED_PATHS = new Set([
   '/rest/v1/rpc/seed_report_app_usage',
 ]);
 
-export function assertSeedCloudRequest(url: string, consent: boolean, custom?: CustomCloud, oauth = false): void {
+const OBJECT_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|jpeg|png|webp)$/i;
+function allowedStoragePath(pathname: string, owner: string | null): boolean {
+  const prefix = '/storage/v1/object/pomelo-backgrounds/';
+  if (!pathname.startsWith(prefix) || !owner) return false;
+  const rest = pathname.slice(prefix.length);
+  const parts = rest.split('/');
+  return parts.length === 2 && parts[0] === owner && OBJECT_NAME.test(parts[1]);
+}
+
+export function assertSeedCloudRequest(url: string, consent: boolean, custom?: CustomCloud, oauth = false, owner: string | null = null): void {
   if (!consent) throw new Error('Seed Cloud access is disabled.');
   const target = new URL(url);
   const queryAllowed = target.pathname === '/auth/v1/token'
     ? ['?grant_type=password', '?grant_type=refresh_token'].includes(target.search)
     : target.pathname === '/auth/v1/logout'
       ? target.search === '?scope=local' : target.search === '';
+  const storage = allowedStoragePath(target.pathname, owner);
   if (
     target.origin !== (custom ? parseCustomCloud(custom.origin, custom.publishableKey).origin : SEED_CLOUD_ORIGIN) ||
     target.username || target.password || target.hash || url !== `${target.origin}${target.pathname}${target.search}` ||
     !queryAllowed ||
     (['/auth/v1/user', '/auth/v1/oauth/token'].includes(target.pathname) && !oauth) ||
-    (custom && !['/auth/v1/token', '/auth/v1/logout', '/rest/v1/rpc/pomelo_sync_push', '/rest/v1/rpc/pomelo_sync_pull',
+    (custom && !(storage || ['/auth/v1/token', '/auth/v1/logout', '/rest/v1/rpc/pomelo_sync_push', '/rest/v1/rpc/pomelo_sync_pull',
       '/rest/v1/rpc/pomelo_project_sync_push', '/rest/v1/rpc/pomelo_project_sync_pull',
-      '/rest/v1/rpc/pomelo_notebook_sync_push', '/rest/v1/rpc/pomelo_notebook_sync_pull'].includes(target.pathname)) ||
-    !ALLOWED_PATHS.has(target.pathname)
+      '/rest/v1/rpc/pomelo_notebook_sync_push', '/rest/v1/rpc/pomelo_notebook_sync_pull'].includes(target.pathname))) ||
+    !(storage || ALLOWED_PATHS.has(target.pathname))
   ) {
     throw new Error('This request is outside the Seed Cloud boundary.');
   }

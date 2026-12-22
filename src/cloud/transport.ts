@@ -54,8 +54,38 @@ async function readBounded(response: Awaited<ReturnType<typeof expoFetch>>, limi
 }
 export const cloudConfigured = () => /^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(process.env.EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY ?? '');
 
+async function readBoundedBytes(response: Awaited<ReturnType<typeof expoFetch>>, limit: number, controller: AbortController): Promise<Uint8Array> {
+  if (Number(response.headers.get('content-length')) > limit) { controller.abort(); throw new CloudResponseLimitError(); }
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Bounded cloud streaming is unavailable.');
+  const parts: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const result = await reader.read();
+      if (result.done) break;
+      bytes += result.value.byteLength;
+      if (bytes > limit) { controller.abort(); throw new CloudResponseLimitError(); }
+      parts.push(result.value);
+    }
+  } finally { reader.releaseLock(); }
+  const out = new Uint8Array(bytes);
+  let offset = 0;
+  for (const part of parts) { out.set(part, offset); offset += part.byteLength; }
+  return out;
+}
+
 async function readResponse(response: Awaited<ReturnType<typeof expoFetch>>, limit: number, controller: AbortController): Promise<string> {
   try { return await readBounded(response, limit, controller); }
+  catch (error) {
+    if (error instanceof CloudResponseLimitError) throw error;
+    if (isCloudOfflineError(error)) throw new CloudOfflineError();
+    throw error;
+  }
+}
+
+async function readResponseBytes(response: Awaited<ReturnType<typeof expoFetch>>, limit: number, controller: AbortController): Promise<Uint8Array> {
+  try { return await readBoundedBytes(response, limit, controller); }
   catch (error) {
     if (error instanceof CloudResponseLimitError) throw error;
     if (isCloudOfflineError(error)) throw new CloudOfflineError();
@@ -66,10 +96,11 @@ async function readResponse(response: Awaited<ReturnType<typeof expoFetch>>, lim
 /** This is the only sync HTTP transport. Credentials never enter URLs or error text. */
 export async function cloudRequest(
   path: string, body: unknown, token: string | null, signal: AbortSignal, consent: boolean, custom?: CustomCloud, oauth = false,
+  options: { owner?: string | null; method?: 'GET' | 'POST'; contentType?: string; rawBody?: BodyInit; accept?: string; responseLimit?: number; binary?: boolean } = {},
 ): Promise<unknown> {
   if (!custom && !cloudConfigured()) throw new Error('Seed Cloud is not configured in this build.');
   const url = `${custom?.origin ?? SEED_CLOUD_ORIGIN}${path}`;
-  assertSeedCloudRequest(url, consent, custom, oauth);
+  assertSeedCloudRequest(url, consent, custom, oauth, options.owner ?? null);
   if (signal.aborted) throw new Error('Cloud access stopped.');
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -79,19 +110,22 @@ export async function cloudRequest(
     const form = body instanceof URLSearchParams;
     const user = path === '/auth/v1/user';
     const profile = path === '/rest/v1/rpc/seed_report_app_usage' ? 'public' : 'pomelo';
+    const method = options.method ?? (user ? 'GET' : 'POST');
+    const raw = options.rawBody;
     let response: Awaited<ReturnType<typeof expoFetch>>;
     try {
       response = await expoFetch(url, {
-        method: user ? 'GET' : 'POST', redirect: 'error', credentials: 'omit',
+        method, redirect: 'error', credentials: 'omit',
         signal: controller.signal,
         headers: {
           apikey: custom?.publishableKey ?? process.env.EXPO_PUBLIC_SEED_CLOUD_PUBLISHABLE_KEY!,
-          'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json',
+          ...(method !== 'GET' ? { 'Content-Type': options.contentType ?? (form ? 'application/x-www-form-urlencoded' : 'application/json') } : {}),
           'Cache-Control': 'no-store',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(options.accept ? { Accept: options.accept } : {}),
           ...(path.startsWith('/rest/') ? { 'Content-Profile': profile, 'Accept-Profile': profile } : {}),
         },
-        body: user ? undefined : form ? body.toString() : JSON.stringify(body),
+        body: method === 'GET' ? undefined : raw ?? (form ? body.toString() : JSON.stringify(body)),
       });
     } catch (error) {
       if (signal.aborted) throw new Error('Cloud access stopped.');
@@ -112,7 +146,9 @@ export async function cloudRequest(
     }
     if (response.redirected || (response.url && response.url !== url)) throw new Error('Cloud redirect rejected.');
     if (response.status === 204) return null;
-    const text = await readResponse(response, 2_000_000, controller);
+    if (options.binary) return await readResponseBytes(response, options.responseLimit ?? 2_000_000, controller);
+    const text = await readResponse(response, options.responseLimit ?? 2_000_000, controller);
+    if (options.accept && options.accept !== 'application/json') return text;
     return text ? JSON.parse(text) as unknown : null;
   } finally {
     controller.abort();

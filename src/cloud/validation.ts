@@ -2,6 +2,7 @@ import type { SyncNote, RemoteNote } from './sync-model';
 import { noteBody } from '../services/note-service';
 import { parseSharedStyle } from './shared-style';
 import { parseCanvasDoc, serializeCanvas } from '../services/canvas-doc';
+import { isPortableBackground, parseCloudImageBackground } from '../theme/backgrounds';
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const timestamp = (value: unknown): value is string =>
@@ -20,7 +21,7 @@ export function parseSyncNote(value: unknown): SyncNote {
     || !timestamp(value.createdAt) || !timestamp(value.updatedAt)
     || (value.deletedAt !== null && !timestamp(value.deletedAt))
     || !['text', 'checklist', 'canvas'].includes(String(value.kind))
-    || !['default', 'peach', 'mint', 'lavender', 'lemon', 'pomelo', 'citrus', 'background1', 'background2', 'background3'].includes(String(value.background))
+    || !isPortableBackground(String(value.background))
     || typeof value.position !== 'number' || !Number.isFinite(value.position) || Math.abs(value.position) > 1e300
     || !Array.isArray(value.items) || value.items.length > 500) throw new Error('Invalid cloud note.');
   const ids = new Set<string>();
@@ -47,7 +48,7 @@ export function parseSyncNote(value: unknown): SyncNote {
   const note: SyncNote = {
     uuid: value.uuid, title: value.title, body: value.body, pinned: value.pinned, archived: value.archived,
     createdAt: value.createdAt, updatedAt: value.updatedAt, deletedAt: value.deletedAt,
-    kind: value.kind as SyncNote['kind'], background: value.background as string, position: value.position, items,
+    kind: value.kind as SyncNote['kind'], background: (parseCloudImageBackground(String(value.background))?.value ?? String(value.background)), position: value.position, items,
     ...(workspace !== undefined ? { workspace } : {}),
     ...(projectPhaseId !== undefined ? { projectPhaseId } : {}),
     ...(projectDefault !== undefined ? { projectDefault } : {}),
